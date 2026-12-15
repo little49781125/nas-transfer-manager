@@ -5,9 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"strconv"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func copyBatchFixture(t *testing.T) (*jobStore, []string) {
@@ -20,9 +20,10 @@ func copyBatchFixture(t *testing.T) (*jobStore, []string) {
 	n.jobs = s
 	t.Cleanup(s.close)
 	ids := []string{}
-	for _, state := range []string{"queued", "queued", "paused", "complete"} {
+	for index, state := range []string{"queued", "queued", "paused", "complete"} {
 		item := legacyJob()
-		item.Spec.ID = shaHex([]byte(state + time.Now().String()))
+		// Adjacent fixture inserts may share a wall-clock tick on Windows.
+		item.Spec.ID = shaHex([]byte("batch-fixture/" + strconv.Itoa(index) + "/" + state))
 		item.State = state
 		if err := s.save(item); err != nil {
 			t.Fatal(err)
