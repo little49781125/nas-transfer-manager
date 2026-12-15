@@ -16,6 +16,7 @@ NAS Transfer Manager is an independent, Docker-oriented web file manager for dir
 - Per-chunk checksums and independent full-file SHA-256 verification before publication.
 - Receiver checksum receipts, modification-time preservation and protection against existing-file replacement.
 - Progress, speed limits, recent job history, clear failure states and explicit resume controls.
+- Per-folder destination checks with clear read-only/unavailable states before copying, uploading or creating a folder.
 - Administrator login with Argon2id, secure sessions, CSRF checks and pinned peer identities.
 - Browser upload with incremental hashing and resumable chunks; local/remote downloads with HTTP Range support.
 

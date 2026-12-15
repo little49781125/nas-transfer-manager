@@ -183,6 +183,34 @@ try {
     let recoveredLostReply = false, restartRequestVerified = false, replayRequest = null;
     const started=performance.now();
     if(options.copyRateStage==='pause') {
+      if (options.folderReadinessProofs) {
+        await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='rate-file.bin').click()");
+        if (!await evaluate("target.destinationState==='ready' && !document.querySelector('#copy').disabled")) throw Error('Actual writable folder was not ready');
+        const legacy = await awaited(`(async()=>{
+          const original=globalThis.fetch;
+          globalThis.fetch=(route,opts)=>{
+            const url=new URL(route,location.href);
+            if(url.pathname==='/api/files' && url.searchParams.get('node')===target.node.value) {
+              url.searchParams.delete('readiness');
+              return original.call(globalThis,url.href,opts);
+            }
+            return original.call(globalThis,route,opts);
+          };
+          try {
+            await listFiles(target);
+            return target.entries!==null && target.destinationState==='unverified' &&
+              document.querySelector('#copy').disabled && document.querySelector('#new-folder').disabled;
+          } finally { globalThis.fetch=original; }
+        })()`);
+        if (!legacy) throw Error('Legacy peer listing was hidden or implicitly writable');
+        await awaited("listFiles(target)");
+        if (!await evaluate("target.destinationState==='ready' && !document.querySelector('#copy').disabled")) throw Error('Refreshed writable folder did not recover');
+        for (const state of ['read_only','permissions','staging','unavailable','unverified','checking']) {
+          if (!await evaluate("(()=>{const saved=target.destinationState;try{target.destinationState="+JSON.stringify(state)+";updateCopy();return document.querySelector('#copy').disabled && document.querySelector('#new-folder').disabled && document.querySelector('#upload-start').disabled;}finally{target.destinationState=saved;updateCopy();}})()")) throw Error('Unready folder enabled a destination action: '+state);
+        }
+        if (!await evaluate("checkedDestinationState({destination:{state:'unexpected'}})==='unverified' && checkedDestinationState({})==='unverified'")) throw Error('Unknown readiness was trusted');
+        await evaluate("clearFileSelection(source)");
+      }
       if (options.requestRecovery) await evaluate(`(()=>{
         const original=globalThis.fetch.bind(globalThis);
         globalThis.syntheticCopyCalls=[];
@@ -277,7 +305,7 @@ try {
        options.copyRateStage==='pause' && (copySourceRequests.length!==(options.requestRecovery?2:1) || !copySourceRequests.every(pin=>pin===listedSourceIdentity))) throw new Error('Copy did not preserve the identity of its displayed source.');
     console.log(JSON.stringify({browser:'Chrome headless',stage:options.copyRateStage,id:item.spec.id,rate:item.spec.max_bytes_per_second,
       bytes:item.bytes,resumed_at:item.resumed_at,state:item.state,elapsed_seconds:(performance.now()-started)/1000,
-      sha256:item.source_meta.sha256,received_sha256:item.received_sha256,receiptProofs:!!options.receiptProofs,mobileWidth:options.copyRateStage==='resume'?390:null,
+      sha256:item.source_meta.sha256,received_sha256:item.received_sha256,receiptProofs:!!options.receiptProofs,folderReadinessProofs:!!options.folderReadinessProofs,mobileWidth:options.copyRateStage==='resume'?390:null,
       jobActionPinned:true,jobActionRequests:jobActionRequests.length,allJobsView:Boolean(options.jobTargetAllView),
       listedSourcePinned:true,expectedSourceIdentity:item.spec.expected_source_identity,
       rateChangeInvalidatesBatchPreview:options.copyRateStage==='resume',

@@ -21,6 +21,10 @@ Copy jobs capture source metadata and a source SHA-256, request bounded chunks, 
 
 Writable exports require private stage/file ownership and permissions. Linux traversal uses held directory FDs, no-follow opens, mount identity and single-link checks. These protections complement authentication; path string validation alone is insufficient. Source deletion is not part of copying.
 
+Paged listings can opt into `readiness=1`, returning a read-only destination snapshot bound to the listed directory. The snapshot checks the existing ancestry/private-stage policy and current OS directory access without creating a probe file. Linux uses a held directory FD, filesystem read-only flags and raw `faccessat` with matching real/effective IDs; no old-kernel POSIX-only flag emulation is used. Windows requests creation rights on the existing directory handle and compares its identity. These checks are advisory: all actual mutations still revalidate and handle kernel failures. Kernel I/O time bounds remain cooperative.
+
+The UI disables destination actions for read-only, unsafe, unverified or missing readiness states. Only clients requesting the field receive it, preserving older strict peer decoders. New clients can still browse older peers but cannot infer write readiness from an absent field. This does not enable the experimental Synology ACL policy or grant new export permissions.
+
 ## Trust boundaries
 
 Administrator sessions are separate from peer mTLS. Peer origins and certificate fingerprints are pinned. CSRF/Origin checks apply to administrative mutations. The single administrator is local to each node; automatic password/TOTP synchronization is not implemented.

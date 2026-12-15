@@ -458,6 +458,11 @@ func (n *node) shareList() []shareView {
 func (n *node) listFiles(w http.ResponseWriter, r *http.Request, remote bool) {
 	q := r.URL.Query()
 	paged, cursor := q.Get("page") == "1", q.Get("cursor")
+	readiness := q.Get("readiness") == "1"
+	if len(q["readiness"]) > 1 || q.Get("readiness") != "" && !readiness || readiness && !paged {
+		fail(w, 400, "저장 위치를 확인할 수 없습니다. 폴더를 다시 열어 주세요.")
+		return
+	}
 	if len(q["page"]) > 1 || len(q["cursor"]) > 1 || q.Get("page") != "" && !paged || cursor != "" && !paged || len(cursor) > 1024 {
 		fail(w, 400, "파일 목록의 다음 부분을 확인할 수 없습니다.")
 		return
@@ -481,6 +486,9 @@ func (n *node) listFiles(w http.ResponseWriter, r *http.Request, remote bool) {
 	if remote && id != n.cfg.NodeID {
 		var result fileList
 		query := url.Values{"share": {share}, "path": {path}}
+		if readiness {
+			query.Set("readiness", "1")
+		}
 		if paged {
 			query.Set("page", "1")
 			if cursor != "" {

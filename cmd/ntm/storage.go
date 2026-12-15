@@ -147,11 +147,12 @@ type fileEntry struct {
 }
 
 type fileList struct {
-	Entries        []fileEntry `json:"entries"`
-	Truncated      bool        `json:"truncated"`
-	Skipped        int         `json:"skipped,omitempty"`
-	NextCursor     string      `json:"next_cursor,omitempty"`
-	ListingVersion string      `json:"listing_version,omitempty"`
+	Entries        []fileEntry           `json:"entries"`
+	Truncated      bool                  `json:"truncated"`
+	Skipped        int                   `json:"skipped,omitempty"`
+	NextCursor     string                `json:"next_cursor,omitempty"`
+	ListingVersion string                `json:"listing_version,omitempty"`
+	Destination    *destinationReadiness `json:"destination,omitempty"`
 }
 
 func (e *export) list(path string) (fileList, error) {
@@ -299,6 +300,10 @@ func (e *export) removeStageAlias(id, name string) error {
 }
 
 func (e *export) targetDirectory(path, expected string) (*os.File, string, error) {
+	return e.targetDirectoryContext(context.Background(), path, expected)
+}
+
+func (e *export) targetDirectoryContext(ctx context.Context, path, expected string) (*os.File, string, error) {
 	if !e.cfg.Writable || !validPath(path) {
 		return nil, "", errPath
 	}
@@ -310,6 +315,12 @@ func (e *export) targetDirectory(path, expected string) (*os.File, string, error
 	// Require every ancestor to remain service-owned and not writable by others.
 	var target *os.File
 	for i := 0; i <= len(parts); i++ {
+		if err := ctx.Err(); err != nil {
+			if target != nil {
+				target.Close()
+			}
+			return nil, "", err
+		}
 		if i > 0 {
 			prefix = strings.Join(parts[:i], "/")
 		}

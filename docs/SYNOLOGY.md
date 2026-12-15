@@ -16,6 +16,8 @@ The current stable storage path requires service-owned, restrictive POSIX stagin
 
 The experimental `internal/synoacl` parser reads the version1 inherited xattr representation and conservatively rejects unknown fields, untrusted grants and applicable denials. It is not enabled by config/HTTP and has not established safety for arbitrary Synology shared-folder writes. Kernel access checks, complete effective ACLs, actual service groups, root/file identity, mount and hardlink protections, and concurrent ACL changes all need to be considered together.
 
+Destination-readiness snapshots report whether the selected folder currently passes the existing storage policy and OS access checks. They never create a test file or change an ACL. A read-only or unverified result disables destination actions in the new UI; a ready result does not enable general ACL writes or replace the checks performed during the real copy.
+
 ABI reference: [public Linux4.4 header mirror](https://github.com/wellfrogliu/Synology-MT7601u/blob/90ee0df49755fac621e2dc967adcf9fea189bfe2/kernel/linux-4.4.x/include/uapi/linux/syno_acl_xattr_ds.h). This mirror is not the exact target DSM kernel or the entire proprietary enforcement module. The parser is independently implemented; ABI constants are not a claim to reproduce all ACL evaluation behavior.
 
 ## Deployment constraints

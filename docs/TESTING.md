@@ -31,12 +31,15 @@ Build a native app and demo launcher. The scripts use disposable loopback proces
 go build -o ntm ./cmd/ntm
 go build -o ntm-demo ./cmd/ntm-demo
 python tests/copy_rate_smoke.py --ntm ./ntm --demo ./ntm-demo \
-  --browser-node /path/to/node --chrome /path/to/chrome --receipt-proofs
+  --browser-node /path/to/node --chrome /path/to/chrome --receipt-proofs \
+  --folder-readiness-proofs
 ```
 
 Python3.10+, Node.js24+ and Chrome are needed. Use absolute browser paths. On Windows use the `.exe` output names. The test selects a file through Chrome, pauses, restarts both nodes, resumes the same job, checks source/receiver/independent destination hashes, modification time, collision protection and persisted checksum receipts after another restart. It also renders old/mismatched checksum records as **DOM-only fixtures**, leaving the real saved job untouched.
 
 Other portable scripts cover uploads, folder trees and downloads. Read their CLI usage before running. Do not run scripts from an issue against your real NAS.
+
+The folder-readiness option checks an actual writable target, requests a legacy-format listing with the readiness field omitted, and confirms browsing still works while destination actions remain disabled. Other denial states use DOM-only fixtures. Separate Linux tests exercise actual permission failures and a read-only container filesystem; neither is a test of the Synology ACL enforcement module.
 
 ## Observed scope
 
