@@ -1,0 +1,77 @@
+# NAS Transfer Manager
+
+**Browse two NAS devices side by side. Copy directly. Resume safely. Verify every file.**
+
+[한국어](README.ko.md) · [Try the demo](#try-it-locally) · [Installation](docs/INSTALLATION.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
+
+NAS Transfer Manager is an independent, Docker-oriented web file manager for direct NAS-to-NAS copying. The same application runs on both devices: either web interface can browse the connected folders and control transfers.
+
+**Status: developer preview.** Core copy workflows work; general Synology ACL-preserving writes and a polished first-install experience are still being developed. The interface is currently Korean-first. English documentation and translation contributions are welcome. No stable release or prebuilt production image is promised yet.
+
+## What works
+
+- Two-pane local/remote browsing, folder navigation, file details, sorting, bounded search and multiple selection.
+- Direct HTTPS/mTLS file and folder copying. Your browser controls the job; the NAS devices exchange the payload.
+- Chunk checkpoints, pause/resume, persisted jobs and restart recovery.
+- Per-chunk checksums and independent full-file SHA-256 verification before publication.
+- Receiver checksum receipts, modification-time preservation and protection against existing-file replacement.
+- Progress, speed limits, recent job history, clear failure states and explicit resume controls.
+- Administrator login with Argon2id, secure sessions, CSRF checks and pinned peer identities.
+- Browser upload with incremental hashing and resumable chunks; local/remote downloads with HTTP Range support.
+
+The core uses Go, SQLite and browser JavaScript. It does not require a DSM host agent or a Docker socket inside the application.
+
+## Try it locally
+
+Use synthetic data first. Go **1.26 or newer** is required.
+
+```sh
+git clone https://github.com/little49781125/nas-transfer-manager.git
+cd nas-transfer-manager
+```
+
+**Windows PowerShell:**
+
+```powershell
+.\scripts\run-local.ps1
+```
+
+**Linux:**
+
+```sh
+sh scripts/run-local.sh
+```
+
+The launcher prepares two disposable nodes, certificates and example files. Open the HTTPS address printed in the terminal and use the generated **demo** password. The local demo uses a self-signed certificate; verify that you are opening the printed loopback address. Never reuse your DSM password for the demo.
+
+1. Log in. The left pane is the source; the right pane is the destination.
+2. Click a folder to open it. Select a file using its row or checkbox.
+3. Choose the other NAS and destination folder on the right.
+4. Click **여기에 복사** (“Copy here”). Watch progress below the browser panes.
+5. Pause, resume and open the completed job's verification details to inspect both checksums.
+
+Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docker and the extra considerations for actual NAS folders.
+
+## Safety and current limits
+
+- The app sees only explicitly connected and approved folders. It cannot automatically access an unmounted host share.
+- Writable folders and private staging must pass ownership, permissions, directory identity, mount-boundary and link checks. Read-only access does not imply safe write access.
+- Synology ACLs can produce different POSIX mode views. **Do not disable the checks, remove existing ACLs, run as root or mount the whole NAS to make an error disappear.** General ACL-preserving writes remain a development task.
+- Existing destinations are refused. Automatic source deletion, recycle bin, media previews, compression and automatic rollback are not available yet.
+- A checksum confirms the copied contents. It does not prove the health of a storage pool or make concurrently edited source files a consistent snapshot.
+- Keep the service on a trusted network. It is an early developer preview, not an audited internet-facing file service.
+
+See [Synology notes](docs/SYNOLOGY.md), [architecture](docs/ARCHITECTURE.md) and [testing](docs/TESTING.md). A [local verification screenshot](docs/assets/verification.png) shows the actual checksum details.
+
+## Help build it
+
+Useful contributions include English UI/i18n, accessible file navigation, container installation, ACL-preserving storage design and reproducible failure cases. Hardware reports are welcome without private filenames, addresses, logs containing secrets or access to your NAS.
+
+- [Report a bug](https://github.com/little49781125/nas-transfer-manager/issues/new/choose)
+- [Discuss an improvement](https://github.com/little49781125/nas-transfer-manager/issues/new/choose)
+- Read [CONTRIBUTING](CONTRIBUTING.md), [CODE_OF_CONDUCT](CODE_OF_CONDUCT.md) and [SECURITY](SECURITY.md).
+- Track work in GitHub Issues and pull requests. Small, reviewable changes with synthetic-data tests are easiest to merge.
+
+## License
+
+Apache-2.0 for project code. Bundled and linked dependencies retain their own licenses; see [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md). This project is not affiliated with Synology.
