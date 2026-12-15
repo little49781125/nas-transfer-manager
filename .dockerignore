@@ -1,0 +1,13 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/ntm/
+!cmd/ntm/**
+!cmd/ntm-image/
+!cmd/ntm-image/**
+!internal/
+!internal/**
+!LICENSE
+!NOTICE
+!THIRD_PARTY_NOTICES.md

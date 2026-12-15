@@ -1,0 +1,16 @@
+name: Feature or usability / 기능·사용성 제안
+description: Describe the task you want to complete.
+title: '[Feature] '
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: User task / 하려는 작업, description: 'What is difficult today? A concrete example helps.'}
+    validations: {required: true}
+  - type: textarea
+    id: result
+    attributes: {label: Desired behavior / 원하는 동작}
+    validations: {required: true}
+  - type: textarea
+    id: context
+    attributes: {label: Context and limits / 추가 맥락, description: 'No private paths, credentials or actual files.'}

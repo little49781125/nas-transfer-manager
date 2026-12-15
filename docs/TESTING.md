@@ -1,0 +1,46 @@
+# Tests and evidence
+
+## Core
+
+```sh
+go test ./...
+go vet ./...
+```
+
+CI is configured for Linux and Windows native tests plus a Linux image build/Compose rehearsal. Remote CI success must be observed on the actual commit; the presence of this workflow is not a passing result. CI does not connect to a NAS or validate a particular DSM ACL configuration. Linux service-UID-specific tests may skip when run under another UID; a green general test job must not be reported as that hardware test.
+
+After a local image build, the portable public-install test uses only fresh labelled resources and loopback ports:
+
+```sh
+docker build -t ntm:local .
+python tests/compose_smoke.py --image ntm:local
+python tests/compose_pair_smoke.py --image ntm:local
+```
+
+It checks the actual public Compose setup, non-root isolation, synthetic upload/copy, pause/restart/resume, the persisted receiver checksum, modification times and409 destination protection. The fixture is a self-copy within one Linux container; the separate two-node browser tests cover the peer workflow. These scopes must not be conflated. Cleanup checks exact project/image/volume ownership and never performs a system prune.
+
+The second script prepares two independent Compose nodes on a fresh dedicated Docker bridge, pairs their real public identities, copies in both directions, restarts both nodes during each paused transfer and checks independent downloads, timestamps, destination conflicts and persisted receiver receipts. It publishes only loopback ports. Its PC-side HTTP adapter routes the test DNS names to those ports while retaining the original TLS hostname and certificate checks; the apps use ordinary Docker DNS and real mTLS. The bridge has the same outbound capability as the public Compose example; this is not an egress-blocking test. No NAS or host data mount is involved.
+
+## Real browser integration
+
+Build a native app and demo launcher. The scripts use disposable loopback processes and synthetic files, never a NAS.
+
+```sh
+go build -o ntm ./cmd/ntm
+go build -o ntm-demo ./cmd/ntm-demo
+python tests/copy_rate_smoke.py --ntm ./ntm --demo ./ntm-demo \
+  --browser-node /path/to/node --chrome /path/to/chrome --receipt-proofs
+```
+
+Python3.10+, Node.js24+ and Chrome are needed. Use absolute browser paths. On Windows use the `.exe` output names. The test selects a file through Chrome, pauses, restarts both nodes, resumes the same job, checks source/receiver/independent destination hashes, modification time, collision protection and persisted checksum receipts after another restart. It also renders old/mismatched checksum records as **DOM-only fixtures**, leaving the real saved job untouched.
+
+Other portable scripts cover uploads, folder trees and downloads. Read their CLI usage before running. Do not run scripts from an issue against your real NAS.
+
+## Observed scope
+
+- Native Windows and actual PC Linux containers have exercised the core copy engine, persistent jobs, resume and no-overwrite behavior.
+- A limited physical DSM trial copied16MiB+17 bytes in each direction, paused/resumed at2MiB, checked independent full SHA-256 and modification times and preserved existing targets. Only two explicitly prepared private trial children were writable.
+- New receiver-checksum receipt/UI changes are verified locally; the existing DSM apps continue to use their earlier fixed binary until a separately verified update.
+- These results do not validate every share ACL, simultaneous external source edits, multi-NIC speed, power-loss durability or long-term unattended operation.
+
+Private execution logs, actual addresses, certificates, databases and backups are not published. Public tests must stand on their own and use synthetic fixtures. Report unrun tests as unverified and retain failures honestly.

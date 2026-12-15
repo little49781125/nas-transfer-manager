@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security reporting / 보안 제보
+    url: https://github.com/little49781125/nas-transfer-manager/blob/main/SECURITY.md
+    about: Please read this before sharing a security issue.

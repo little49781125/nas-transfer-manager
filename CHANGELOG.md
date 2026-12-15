@@ -1,0 +1,12 @@
+# Changelog
+
+## Unreleased developer preview
+
+- Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
+- File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
+- SHA-256 verification, modification times, no-overwrite publication, upload/download and copy rate limits.
+- Independent receiver SHA-256 receipts for new file copies; preserve old completion records without inventing a missing receiver hash.
+- Korean UI with source/destination panes, folder shortcuts, multi-selection and verification details.
+- Initial public contributor, security, installation and release documentation.
+
+No stable release has been published. General Synology ACL-preserving writes, native macOS support and media/trash/archive features are not completed.

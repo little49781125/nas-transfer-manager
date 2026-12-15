@@ -1,0 +1,23 @@
+name: Bug report / 오류 신고
+description: Report a reproducible problem using synthetic data.
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: 'Do not attach passwords, configuration/database backups, private keys or personal file listings. Security issues: see SECURITY.md.'
+  - type: input
+    id: version
+    attributes: {label: Commit or version / 버전}
+    validations: {required: true}
+  - type: textarea
+    id: environment
+    attributes: {label: Environment / 환경, description: 'OS, architecture, Docker/DSM versions. No addresses or credentials.'}
+    validations: {required: true}
+  - type: textarea
+    id: reproduce
+    attributes: {label: Synthetic reproduction / 재현 방법, description: 'Steps, expected result and actual result.'}
+    validations: {required: true}
+  - type: textarea
+    id: evidence
+    attributes: {label: Redacted result / 비민감 결과, description: 'Error text or a synthetic screenshot; identify anything not tested.'}

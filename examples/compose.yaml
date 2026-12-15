@@ -1,0 +1,45 @@
+x-runtime: &runtime
+  image: ${NTM_IMAGE:?Build and set an application image}
+  pull_policy: never
+  user: '61042:61042'
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  ipc: none
+  mem_limit: 256m
+  memswap_limit: 256m
+  cpu_shares: 128
+  environment:
+    GOMAXPROCS: '1'
+    GOMEMLIMIT: 128MiB
+    TMPDIR: /tmp
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,nodev,size=16m,uid=61042,gid=61042,mode=0700
+  volumes:
+    - type: volume
+      source: appdata
+      target: /data
+  logging:
+    driver: none
+  restart: 'no'
+  ulimits:
+    core: 0
+    nofile: {soft: 256, hard: 256}
+    nproc: {soft: 64, hard: 64}
+services:
+  setup:
+    <<: *runtime
+    profiles: [setup]
+    network_mode: none
+    stdin_open: true
+    tty: false
+    command: [-init-managed, /data, -node-id, '${NTM_NODE_ID:?Set a node ID}', -listen, '0.0.0.0:8443', -origin, '${NTM_ORIGIN:?Set the HTTPS origin}']
+  app:
+    <<: *runtime
+    command: [-config, /data/node/config/node.json]
+    ports:
+      - '${NTM_BIND_ADDRESS:-127.0.0.1}:${NTM_PORT:-8543}:8443'
+volumes:
+  appdata:
+    external: true
+    name: ${NTM_DATA_VOLUME:?Create a new private named volume first}

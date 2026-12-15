@@ -1,0 +1,1320 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const loginPanel = byId("login");
+const workspace = byId("workspace");
+const notice = byId("notice");
+const copyButton = byId("copy");
+let nodes = [];
+let localNode = "";
+let active = false;
+let jobsLoading = false;
+let jobsPending = false;
+let jobsViewToken = 0;
+let displayedJobs = [];
+let displayedJobsIdentity = "";
+let jobsSnapshot = null;
+const pendingJobActions = new Set();
+let copyPending = false;
+let folderPending = false;
+let folderTarget = null;
+let pairIdentity = null;
+let pairingPending = false;
+let settingsToken = 0;
+let discoveryToken = 0;
+let discoveryEnabled = false;
+let discoveryPending = false;
+let uploadPending = false;
+let uploadAbort = null;
+let passwordPending = false;
+let copyPlan = null;
+let copyRecovery = null;
+let copyAbort = null;
+let loginEpoch = 0;
+const selectionLimit = 100;
+
+function clearPasswordForm() {
+  for (const id of ["current-password", "new-password", "confirm-password"]) byId(id).value = "";
+}
+
+function pane(id) {
+  const root = byId(id);
+  return {
+    root, node: root.querySelector(".node"), share: root.querySelector(".share"),
+    path: ".", token: 0, identity: "", selection: null, list: root.querySelector(".files"),
+    entries: null, truncated: false, filter: root.querySelector(".file-filter"), sort: root.querySelector(".file-sort"),
+    searchInfo: null, searchAbort: null,
+    cursor: "", listingVersion: "", pageLoading: false, pageError: "", skipped: 0,
+    selected: new Map(), visibleEntries: [], anchor: null,
+  };
+}
+const source = pane("source");
+const target = pane("target");
+
+function pathURL(route, parameters) {
+  return route + "?" + new URLSearchParams(parameters);
+}
+
+async function api(route, payload, signal, headers = {}) {
+  const response = await fetch(route, payload === undefined ? {signal, headers} : {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(payload), signal,
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && route !== "/api/login") showLogin();
+    const error = new Error(data.error || "요청에 실패했습니다.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function showLogin() {
+  active = false;
+  ++loginEpoch;
+  ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
+  jobsSnapshot = null;
+  byId("jobs-state").value = ""; byId("jobs-filter").value = ""; byId("jobs-count").textContent = "";
+  byId("jobs-message").textContent = ""; updateJobControls();
+  copyAbort?.abort(); clearCopyPlan(); clearCopyRecovery();
+  byId("file-details").textContent = "";
+  byId("selection-summary").textContent = "선택 0개 · 한 번에 최대 " + selectionLimit + "개";
+  byId("jobs").replaceChildren();
+  for (const panel of [source,target]) {
+    panel.searchAbort?.abort(); panel.searchAbort = null; ++panel.token;
+    panel.entries = null; panel.searchInfo = null; panel.selection = null; panel.identity = "";
+    resetPages(panel);
+    panel.selected.clear(); panel.visibleEntries = []; panel.anchor = null;
+    panel.list.replaceChildren(); panel.root.querySelector(".list-status").textContent = "";
+    panel.root.querySelector(".search-form").hidden = true;
+    panel.root.querySelector(".search-query").value = ""; panel.filter.value = "";
+  }
+  uploadAbort?.abort();
+  byId("upload-file").value = "";
+  byId("upload-name").value = "";
+  byId("upload-rename").checked = false;
+  byId("upload-name-label").hidden = true;
+  byId("pc-upload").open = false;
+  folderTarget = null;
+  byId("folder-form").hidden = true;
+  workspace.hidden = true;
+  loginPanel.hidden = false;
+  byId("logout").hidden = true;
+  byId("security").hidden = true;
+  byId("security-panel").hidden = true;
+  clearPasswordForm();
+  byId("connections").hidden = true;
+  byId("discovery").hidden = true;
+  byId("discovery-panel").hidden = true;
+  byId("dsm-password").value = "";
+  byId("dsm-otp").value = "";
+  byId("dsm-account").value = "";
+  byId("discovery-results").replaceChildren();
+  byId("approved-shares").replaceChildren();
+  byId("discovery-message").textContent = "";
+  ++discoveryToken;
+  byId("connection-settings").hidden = true;
+  ++settingsToken;
+}
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function nodeLabel(id) {
+  return ({"demo-a":"연습용 NAS A", "demo-b":"연습용 NAS B"})[id] || (id.endsWith("-mvp") ? id.slice(0,-4) : id);
+}
+
+function shareLabel(share) {
+  return share.name && share.name !== share.id ? share.name : ({fixtures:"연습용 파일",received:"받은 파일"})[share.id] || share.id;
+}
+
+function navigateFolder(panel, path) {
+  if (!active || copyPending || panel === target && uploadPending) return;
+  panel.path = path;
+  panel.filter.value = "";
+  listFiles(panel);
+}
+
+function showFolderLocation(panel) {
+  const trail = panel.root.querySelector(".folder-trail");
+  const parts = panel.path === "." ? [] : panel.path.split("/");
+  const root = element("button", panel.share.selectedOptions[0]?.textContent || "공유 폴더");
+  root.type = "button"; root.addEventListener("click", () => navigateFolder(panel,"."));
+  const buttons = [root];
+  for (let i=0;i<parts.length;i++) {
+    const button = element("button",parts[i]); button.type = "button";
+    const path = parts.slice(0,i+1).join("/");
+    button.addEventListener("click",()=>navigateFolder(panel,path));
+    buttons.push(element("span","›"),button);
+  }
+  buttons.at(-1).setAttribute("aria-current","page");
+  trail.replaceChildren(...buttons);
+  for (const button of panel.root.querySelectorAll(".share-shortcuts button")) {
+    button.setAttribute("aria-pressed",String(button.dataset.share === panel.share.value));
+  }
+}
+
+function setOptions(select, values) {
+  select.replaceChildren(...values.map(value => {
+    const option = element("option", value.label);
+    option.value = value.id;
+    option.dataset.writable = String(value.writable === true);
+    return option;
+  }));
+  select.disabled = !values.length;
+}
+
+function updateCopy() {
+  if (folderTarget && (folderTarget.node !== target.node.value || folderTarget.share !== target.share.value || folderTarget.path !== target.path || folderTarget.identity !== target.identity)) {
+    folderTarget = null;
+    byId("folder-form").hidden = true;
+  }
+  const sourceReady = !source.pageLoading && /^[a-f0-9]{64}$/.test(source.identity);
+  const writable = !target.pageLoading && target.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(target.identity);
+  copyButton.disabled = !active || copyPending || uploadPending || Boolean(copyRecovery) || source.selected.size === 0 || !sourceReady || !writable;
+  byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
+  byId("copy-dismiss").disabled = copyPending;
+  byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
+  copyButton.textContent = source.selected.size > 1 ? "③ 선택한 " + source.selected.size + "개를 여기에 복사" : "③ 여기에 복사";
+  const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
+    (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
+  byId("copy-route").textContent = target.share.selectedOptions[0]?.dataset.writable === "false" ? "이 폴더는 보기만 가능합니다. 저장할 수 있는 다른 폴더를 선택하세요." :
+    (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
+  byId("new-folder").disabled = !active || folderPending || copyPending || !writable;
+  byId("folder-form").querySelector("button").disabled = !active || folderPending || !writable;
+  source.root.inert = copyPending;
+  target.root.inert = uploadPending || copyPending;
+  byId("upload-start").disabled = !active || uploadPending || copyPending || !writable || !byId("upload-file").files.length;
+  byId("upload-stop").disabled = !uploadPending;
+  byId("upload-form").querySelectorAll("input").forEach(input => { input.disabled = uploadPending || !active; });
+  byId("refresh").disabled = copyPending;
+  byId("copy-stop").hidden = !copyPending;
+  byId("select-visible").disabled = !active || copyPending || source.entries === null || source.visibleEntries.length === 0 || source.visibleEntries.length > selectionLimit;
+  byId("clear-selection").disabled = copyPending || source.selected.size === 0;
+  byId("copy-rate").disabled = !active || copyPending;
+  for (const panel of [source,target]) updatePageControls(panel);
+}
+
+function size(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  const unit = bytes < 1024 ** 2 ? 1024 : bytes < 1024 ** 3 ? 1024 ** 2 : 1024 ** 3;
+  return (bytes / unit).toFixed(1) + ({1024: " KiB", 1048576: " MiB", 1073741824: " GiB"}[unit]);
+}
+
+function clearFileSelection(panel) {
+  panel.selection = null;
+  panel.selected.clear(); panel.anchor = null;
+  clearCopyPlan();
+  if (panel === source) byId("selection-summary").textContent = "선택 0개 · 한 번에 최대 " + selectionLimit + "개";
+  if (panel === source) byId("file-details").textContent = "";
+  updateCopy();
+}
+
+function clearCopyPlan() {
+  copyPlan = null;
+  byId("copy-confirmation").hidden = true;
+  byId("copy-preview").replaceChildren();
+}
+
+function updateSelection(panel) {
+  const chosen = [...panel.selected.values()];
+  panel.selection = chosen.length === 1 ? {...chosen[0].selection} : null;
+  for (const row of panel.list.querySelectorAll("li[data-path]")) {
+    const selected = panel.selected.has(row.dataset.path);
+    row.querySelector(".row").classList.toggle("selected",selected);
+    const checkbox = row.querySelector(".select-file");
+    if (checkbox) checkbox.checked = selected;
+  }
+  clearCopyPlan();
+  if (panel === source) {
+    const folders = chosen.filter(item=>item.selection.directory).length;
+    byId("selection-summary").textContent = "선택 " + chosen.length + "개 · 한 번에 최대 " + selectionLimit + "개";
+    byId("file-details").textContent = chosen.length > 1 ? "파일 " + (chosen.length-folders) + "개 · 폴더 " + folders + "개 선택" : chosen.length ? chosen[0].detail : "";
+  }
+  updateCopy();
+}
+
+function selectEntry(panel, item, mode) {
+  if (!active || copyPending) return;
+  let chosen = new Map(panel.selected);
+  if (mode === "single") chosen = new Map([[item.selection.path,item]]);
+  else if (mode === "range" && panel.anchor !== null) {
+    const a = panel.visibleEntries.findIndex(value=>value.selection.path===panel.anchor);
+    const b = panel.visibleEntries.indexOf(item);
+    for (const value of panel.visibleEntries.slice(Math.min(a,b),Math.max(a,b)+1)) chosen.set(value.selection.path,value);
+  } else if (chosen.has(item.selection.path)) chosen.delete(item.selection.path);
+  else chosen.set(item.selection.path,item);
+  if (chosen.size > selectionLimit) {
+    notice.textContent = "한 번에 최대 " + selectionLimit + "개까지 선택할 수 있습니다.";
+    updateSelection(panel); return;
+  }
+  panel.selected = chosen;
+  if (mode !== "range" || panel.anchor === null) panel.anchor = item.selection.path;
+  updateSelection(panel);
+}
+
+function renderFiles(panel, preserveSelection = false) {
+  if (!preserveSelection) clearFileSelection(panel);
+  if (panel.entries === null) return;
+  const query = panel.filter.value.normalize("NFC").toLocaleLowerCase("ko-KR");
+  const entries = panel.entries.filter(entry => entry.name.normalize("NFC").toLocaleLowerCase("ko-KR").includes(query));
+  const collator = new Intl.Collator("ko-KR", {numeric:true});
+  entries.sort((a,b) => {
+    if (a.dir !== b.dir) return a.dir ? -1 : 1;
+    const nameOrder = collator.compare(a.name,b.name) || ((a.path || a.name) < (b.path || b.name) ? -1 : (a.path || a.name) > (b.path || b.name) ? 1 : 0);
+    if (panel.sort.value === "name-desc") return -nameOrder;
+    if (panel.sort.value === "size") return (b.size - a.size) || nameOrder;
+    if (panel.sort.value === "modified") return ((Date.parse(b.modified_at) || 0) - (Date.parse(a.modified_at) || 0)) || nameOrder;
+    return nameOrder;
+  });
+  panel.root.querySelector(".list-status").textContent = "현재 폴더 " + entries.length.toLocaleString("ko-KR") + " / " + panel.entries.length.toLocaleString("ko-KR") + "개" +
+    (panel.truncated ? panel.cursor ? " · 더 보기가 있습니다. 검색·정렬은 불러온 항목에 적용합니다." : " · 일부 항목만 표시합니다. 이 NAS 앱을 업데이트하면 이어서 볼 수 있습니다." : "") +
+    (panel.skipped ? " · 접근할 수 없거나 숨긴 항목 " + panel.skipped + "개 제외" : "");
+  if (panel.searchInfo) {
+    const info = panel.searchInfo;
+    const limits = {time_limit:"시간",entry_limit:"항목 수",directory_limit:"폴더 수",depth_limit:"깊이",list_limit:"폴더별 목록",match_limit:"결과 수"};
+    panel.root.querySelector(".list-status").textContent = "검색 결과 " + entries.length + " / " + panel.entries.length + "개 · 검사 " + info.examined + "개 · 폴더 " + info.directories + "개" +
+      (info.limits.length ? " · 일부 범위만 검색: " + info.limits.map(limit=>limits[limit] || "제한").join(", ") : "") +
+      (info.skipped ? " · 권한·안전 정책 등으로 제외 " + info.skipped + "개" : "");
+  }
+  panel.visibleEntries = [];
+  const rows = entries.map(entry => {
+      const relative = panel.searchInfo ? entry.path : panel.path === "." ? entry.name : panel.path + "/" + entry.name;
+      const label = panel.searchInfo ? entry.path : entry.name;
+      const row = document.createElement("li");
+      row.dataset.path = relative;
+      const date = entry.modified_at ? new Date(entry.modified_at) : null;
+      const item = {selection:{node:panel.node.value,share:panel.share.value,path:relative,...(entry.dir ? {directory:true} : {})},
+        detail:label + " · " + (entry.dir ? "하위 파일·빈 폴더 포함 복사" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label};
+      panel.visibleEntries.push(item);
+      if (panel === source) {
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox"; checkbox.className = "select-file";
+        checkbox.setAttribute("aria-label",label + " 복사 선택");
+        checkbox.addEventListener("change",()=>selectEntry(panel,item,"toggle"));
+        row.append(checkbox);
+      }
+      const button = document.createElement("button");
+      button.className = "row";
+      button.title = label;
+      button.append(element("span", (entry.dir ? "📁 " : "📄 ") + label));
+      button.append(element("span", entry.dir ? "폴더" : size(entry.size), "size"));
+      button.disabled = !entry.dir && panel !== source;
+      button.addEventListener("click", event => {
+        if (panel === source && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+          selectEntry(panel,item,event.shiftKey ? "range" : "toggle");
+        } else if (entry.dir) {
+          navigateFolder(panel,relative);
+        } else {
+          selectEntry(panel,item,"single");
+        }
+      });
+      row.append(button);
+      if (entry.dir && panel === source) {
+        const select = element("button", "복사 선택", "quiet select-folder");
+        select.setAttribute("aria-label", label + " 폴더 복사 선택");
+        select.addEventListener("click", () => {
+          selectEntry(panel,item,"single");
+        });
+        row.append(select);
+      }
+      return row;
+  });
+  if (!rows.length) rows.push(element("li", query ? "이름이 일치하는 항목이 없습니다." : panel.searchInfo ? "검색된 항목이 없습니다." : "표시할 파일이 없습니다.", "empty"));
+  panel.list.replaceChildren(...rows);
+  if (preserveSelection) updateSelection(panel);
+  else updateCopy();
+}
+
+function resetPages(panel) {
+  panel.cursor = ""; panel.listingVersion = ""; panel.pageLoading = false; panel.pageError = ""; panel.skipped = 0;
+  updatePageControls(panel);
+}
+
+function updatePageControls(panel) {
+  const button = panel.root.querySelector(".more-files");
+  button.hidden = !panel.cursor || Boolean(panel.searchInfo);
+  button.disabled = !active || panel.pageLoading || copyPending || uploadPending;
+  button.textContent = panel.pageLoading ? "목록을 불러오는 중…" : panel.pageError ? "다시 불러오기" : "목록 더 보기";
+  panel.root.querySelector(".page-message").textContent = panel.pageError;
+}
+
+function checkedFilePage(data, previous = null) {
+  if (!data || !Array.isArray(data.entries) || typeof data.truncated !== "boolean" ||
+      data.next_cursor && (typeof data.next_cursor !== "string" || data.next_cursor.length > 1024) ||
+      data.listing_version && !/^[a-f0-9]{64}$/.test(data.listing_version) ||
+      data.next_cursor && (!data.truncated || !data.listing_version) ||
+      previous && (data.listing_version !== previous.listingVersion || data.next_cursor === previous.cursor)) {
+    throw new Error("목록의 이어진 위치를 확인하지 못했습니다. 새로고침해서 다시 열어 주세요.");
+  }
+  const names = new Set(previous ? previous.entries.map(entry=>entry.name) : []);
+  for (const entry of data.entries) {
+    if (!entry || typeof entry.name !== "string" || !entry.name || /[\\/\0]/.test(entry.name) ||
+        [".",".."].includes(entry.name) || typeof entry.dir !== "boolean" || names.has(entry.name)) {
+      throw new Error("목록에 겹치거나 잘못된 항목이 있습니다. 새로고침해서 다시 열어 주세요.");
+    }
+    names.add(entry.name);
+  }
+  return data;
+}
+
+async function moreFiles(panel) {
+  if (!active || panel.pageLoading || !panel.cursor || copyPending || uploadPending || panel.entries === null) return;
+  const token = ++panel.token, node = panel.node.value, share = panel.share.value, path = panel.path, cursor = panel.cursor;
+  panel.pageLoading = true; panel.pageError = ""; clearCopyPlan(); updateCopy();
+  try {
+    const data = await api(pathURL("/api/files",{node,share,path,page:"1",cursor}),undefined,undefined,{"X-NTM-Source-Identity":panel.identity});
+    if (token !== panel.token || !active) return;
+    checkedFilePage(data,panel);
+    panel.entries.push(...data.entries); panel.cursor = data.next_cursor || ""; panel.truncated = data.truncated;
+    panel.skipped += data.skipped || 0;
+    renderFiles(panel,true);
+  } catch (error) {
+    if (token !== panel.token || !active) return;
+    panel.pageError = error.message;
+    if (![429,503].includes(error.status)) {
+      panel.entries = null; panel.identity = ""; panel.cursor = ""; panel.listingVersion = "";
+      clearFileSelection(panel);
+      panel.list.replaceChildren(element("li","목록을 새로고침해서 폴더를 다시 열어 주세요.","empty"));
+    }
+  } finally {
+    if (token === panel.token) { panel.pageLoading = false; updateCopy(); }
+  }
+}
+
+async function nodeViewIdentity(node, signal) {
+  const result = await api(pathURL("/api/uploads/target", {node}), undefined, signal);
+  if (result.node !== node || !/^[a-f0-9]{64}$/.test(result.receiver_identity)) throw new Error("파일 서버의 등록 정보를 확인할 수 없습니다.");
+  return result.receiver_identity;
+}
+
+async function listFiles(panel) {
+  panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
+  panel.root.querySelector(".search-form").hidden = true;
+  const token = ++panel.token;
+  panel.entries = null; panel.identity = "";
+  resetPages(panel);
+  panel.root.querySelector(".list-status").textContent = "";
+  clearFileSelection(panel);
+  panel.root.querySelector(".path").textContent = "/" + (panel.path === "." ? "" : panel.path);
+  showFolderLocation(panel);
+  panel.root.querySelector(".up").disabled = panel.path === ".";
+  panel.list.replaceChildren(element("li", "파일 목록을 불러오는 중입니다.", "empty"));
+  updateCopy();
+  if (!panel.share.value) {
+    panel.list.replaceChildren(element("li", "표시할 공유 폴더가 없습니다.", "empty"));
+    return;
+  }
+  try {
+    const node = panel.node.value, share = panel.share.value, path = panel.path;
+    const identity = await nodeViewIdentity(node);
+    if (panel.token !== token || !active) return;
+    const data = await api(pathURL("/api/files", {node,share,path,page:"1"}), undefined, undefined, {"X-NTM-Source-Identity":identity});
+    if (panel.token !== token || !active) return;
+    checkedFilePage(data);
+    panel.entries = data.entries; panel.identity = identity;
+    panel.cursor = data.next_cursor || ""; panel.listingVersion = data.listing_version || ""; panel.skipped = data.skipped || 0;
+    panel.truncated = data.truncated === true;
+    renderFiles(panel);
+  } catch (error) {
+    if (panel.token === token) panel.list.replaceChildren(element("li", error.message, "error"));
+  }
+}
+
+async function searchFiles(panel, query) {
+  if (!active || !panel.share.value || !query.trim()) return;
+  panel.searchAbort?.abort();
+  const controller = new AbortController();
+  panel.searchAbort = controller;
+  const token = ++panel.token;
+  panel.entries = null; panel.identity = ""; panel.searchInfo = null; panel.filter.value = "";
+  resetPages(panel);
+  clearFileSelection(panel);
+  panel.root.querySelector(".search-form").hidden = false;
+  panel.root.querySelector(".search-form button").disabled = true;
+  panel.root.querySelector(".list-status").textContent = "";
+  panel.list.replaceChildren(element("li", "하위 폴더를 검색하는 중입니다.", "empty"));
+  try {
+    const node = panel.node.value, share = panel.share.value, path = panel.path;
+    const identity = await nodeViewIdentity(node,controller.signal);
+    if (panel.token !== token || !active) return;
+    const result = await api(pathURL("/api/search",{node,share,path,query}),undefined,controller.signal,{"X-NTM-Source-Identity":identity});
+    if (panel.token !== token || !active) return;
+    panel.searchInfo = {...result,query}; panel.entries = result.entries; panel.identity = identity; panel.truncated = false;
+    renderFiles(panel);
+  } catch(error) {
+    if (panel.token === token && active) panel.list.replaceChildren(element("li",error.name === "AbortError" ? "검색을 중단했습니다." : error.message,"error"));
+  } finally {
+    if (panel.token === token) {
+      panel.searchAbort = null;
+      panel.root.querySelector(".search-form button").disabled = false;
+    }
+  }
+}
+
+async function loadShares(panel) {
+  panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
+  panel.root.querySelector(".search-form").hidden = true;
+  const token = ++panel.token;
+  panel.entries = null; panel.identity = "";
+  resetPages(panel);
+  panel.root.querySelector(".list-status").textContent = "";
+  panel.path = ".";
+  clearFileSelection(panel);
+  setOptions(panel.share, []);
+  panel.list.replaceChildren(element("li", "공유 폴더를 불러오는 중입니다.", "empty"));
+  updateCopy();
+  try {
+    const data = await api(pathURL("/api/shares", { node: panel.node.value }));
+    if (token !== panel.token || !active) return;
+    setOptions(panel.share, data.map(share => ({ id: share.id, writable: share.writable,
+      label: shareLabel(share) + (share.writable ? "" : " · 보기만 가능") })));
+    if (panel === target) {
+      const writable = data.find(share => share.writable);
+      if (writable) panel.share.value = writable.id;
+    }
+    panel.filter.value = "";
+    panel.root.querySelector(".share-shortcuts").replaceChildren(...data.map(share => {
+      const button = element("button","📁 " + shareLabel(share),"quiet");
+      button.type = "button"; button.dataset.share = share.id;
+      button.addEventListener("click",()=>{
+        if (!active || copyPending || panel === target && uploadPending) return;
+        panel.share.value = share.id; navigateFolder(panel,".");
+      });
+      return button;
+    }));
+    await listFiles(panel);
+  } catch (error) {
+    if (token === panel.token) panel.list.replaceChildren(element("li", error.message, "error"));
+  }
+}
+
+// Estimate payload reception only. Hashing, fsync and publication may continue
+// after all bytes arrive; only the server's complete state proves completion.
+function transferEstimate(job) {
+  if (!["running", "receiving"].includes(job.state)) return "";
+  const total = job.source_meta?.size, done = job.bytes;
+  if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || total < 0 || done < 0 || done > total) return "";
+  if (done === total) {
+    return total > 0 || job.tree || /^[a-f0-9]{64}$/.test(job.source_meta?.sha256 || "") ? "데이터 수신 완료 · 무결성 검증·확정 중" : "";
+  }
+  const rate = job.bytes_per_second;
+  if (!Number.isFinite(rate) || rate <= 0) return "";
+  const seconds = Math.ceil((total - done) / rate);
+  const duration = !Number.isFinite(seconds) || seconds >= 365 * 86400 ? "1년 이상" :
+    seconds >= 86400 ? Math.ceil(seconds / 86400) + "일" :
+    seconds >= 3600 ? Math.ceil(seconds / 3600) + "시간" :
+    seconds >= 60 ? Math.ceil(seconds / 60) + "분" : Math.max(1, seconds) + "초";
+  return "남은 데이터 전송 약 " + duration + " · 평균 속도 기준, 검증 시간 별도";
+}
+
+function renderJobs() {
+  if (!active || !jobsSnapshot || jobsSnapshot.selectedNode !== byId("jobs-node").value) return;
+  const {results,requestedNodes,selectedNode} = jobsSnapshot;
+  const expandedProofs = new Set([...byId("jobs").querySelectorAll("li[data-job] .job-proof[open]")].map(proof=>proof.closest("li").dataset.job));
+  const epoch = loginEpoch, viewToken = jobsViewToken;
+  const jobs = results.flatMap(result => result.status === "fulfilled" ? result.value.jobs : []);
+  const identities = new Map(results.filter(result => result.status === "fulfilled").map(result => [result.value.node,result.value.identity]));
+  jobs.sort((a, b) => b.updated.localeCompare(a.updated));
+  const state = byId("jobs-state").value;
+  const query = byId("jobs-filter").value.trim().normalize("NFC").toLocaleLowerCase("ko-KR");
+  const visible = jobs.filter(job => (!state || (state === "active" ? ["queued","running","receiving","reconnecting"].includes(job.state) : job.state === state)) &&
+    (!query || job.spec.name.normalize("NFC").toLocaleLowerCase("ko-KR").includes(query)));
+  displayedJobs = visible;
+  byId("jobs-count").textContent = "최근 복사 " + visible.length + "개" + (visible.length !== jobs.length ? " / 전체 " + jobs.length + "개" : "");
+  displayedJobsIdentity = selectedNode && results.every(result => result.status === "fulfilled") ? identities.get(selectedNode) : "";
+  const rows = visible.map(job => {
+    const row = document.createElement("li");
+    row.dataset.job = job.spec.id;
+    const heading = element("div", "", "job-title");
+    heading.append(element("strong", job.spec.name));
+    const state = { queued: "대기", running: "복사 중", receiving: "PC 파일 받는 중", reconnecting: "연결을 다시 시도하는 중", complete: "복사 완료", paused: "일시정지", failed: "복사하지 못함" };
+    heading.append(element("span", (state[job.state] || job.state) + " · " + nodeLabel(job.spec.target_node)));
+    const action = ["running", "queued", "reconnecting", "receiving"].includes(job.state) ? "pause" :
+      !job.spec.upload && (job.state === "failed" || job.state === "paused") ? "resume" : null;
+    if (action) {
+      const identity = identities.get(job.spec.target_node);
+      const actionKey = identity + ":" + job.spec.id;
+      const button = element("button", action === "pause" ? "중단" : "이어받기", "quiet");
+      button.disabled = pendingJobActions.has(actionKey);
+      button.addEventListener("click", async () => {
+        if (!active || epoch !== loginEpoch || viewToken !== jobsViewToken || !button.isConnected || pendingJobActions.has(actionKey)) return;
+        pendingJobActions.add(actionKey);
+        button.disabled = true;
+        try {
+          const reply = await api(pathURL("/api/jobs/action", { node: job.spec.target_node }), { id: job.spec.id, action }, undefined, {"X-NTM-Target-Identity":identity});
+          if (reply.spec?.id !== job.spec.id || reply.spec?.target_node !== job.spec.target_node) throw new Error("작업 응답의 서버 또는 ID가 다릅니다.");
+        } catch (error) {
+          if (active && epoch === loginEpoch) notice.textContent = error.message + " 자동 재시도하지 않았습니다. 새로고침 후 상태를 확인하세요.";
+        } finally {
+          pendingJobActions.delete(actionKey);
+          if (active && epoch === loginEpoch) await refreshJobs();
+        }
+      });
+      heading.append(button);
+    }
+    const progress = document.createElement("progress");
+    progress.max = Math.max(1, job.source_meta.size);
+    progress.value = job.state === "complete" ? progress.max : job.bytes;
+    progress.setAttribute("aria-label", "복사 진행률");
+    const rate = job.bytes_per_second > 0 ? " · " + size(job.bytes_per_second) + "/s" : "";
+    row.append(heading, element("p", size(job.bytes) + " / " + size(job.source_meta.size) + rate, "job-detail"), progress);
+    const estimate = transferEstimate(job);
+    if (estimate) row.append(element("p", estimate, "job-detail transfer-estimate"));
+    if (job.spec.max_bytes_per_second > 0) row.append(element("p", "설정 속도 · " + size(job.spec.max_bytes_per_second) + "/s", "job-detail copy-rate-detail"));
+    row.append(element("p", nodeLabel(job.spec.target_node) + " / " + shareLabel({id:job.spec.target_share}) + " / " +
+      (job.spec.target_path && job.spec.target_path !== "." ? job.spec.target_path + "/" : "") + job.spec.name, "job-detail"));
+    if (job.reason) row.append(element("p", job.reason, "job-detail"));
+    if (job.spec.upload && job.state !== "complete") row.append(element("p", "같은 대상·저장 이름으로 PC 파일을 다시 선택하고 업로드하면 검증 후 재개합니다.", "job-detail"));
+    if (job.tree) row.append(element("p", "폴더 " + job.tree.directories + "개 · 파일 검증 " + job.tree.verified + "/" + job.tree.files + (job.tree.current ? " · " + job.tree.current : ""), "job-detail"));
+    const proof = element("details","","job-proof");
+    proof.open = expandedProofs.has(job.spec.id);
+    proof.append(element("summary","파일 확인 결과 자세히 보기"));
+    if (job.state === "complete") {
+      const original = job.source_meta?.sha256;
+      const received = job.received_sha256;
+      const recordedMatch = /^[a-f0-9]{64}$/.test(original || "") && received === original;
+      if (job.spec.directory) {
+        row.append(element("p","파일별 내용이 같은지 확인했습니다.","job-detail"));
+        proof.append(element("p","파일별 SHA-256 검증 완료 · 목록 SHA-256 " + job.tree.manifest_sha256,"job-detail"));
+      } else if (recordedMatch) {
+        row.append(element("p","원본과 받은 파일의 확인값이 일치합니다.","job-detail verification-match"));
+        proof.append(element("p","파일 검증 완료 · SHA-256 " + original,"job-detail"));
+        proof.append(element("p",(job.spec.upload ? "PC 원본 SHA-256 · " : "보내는 NAS의 원본 SHA-256 · ") + original,"job-detail source-checksum"));
+        proof.append(element("p","받는 NAS에서 계산한 SHA-256 · " + received,"job-detail received-checksum"));
+      } else if (!received && /^[a-f0-9]{64}$/.test(original || "")) {
+        row.append(element("p","이전 버전의 완료 기록입니다.","job-detail legacy-verification"));
+        proof.append(element("p","저장된 원본 SHA-256 · " + original,"job-detail source-checksum"));
+        proof.append(element("p","이 기록에는 받는 NAS의 확인값이 따로 저장되지 않았습니다. 파일을 다시 읽어 확인한 결과로 표시하지 않습니다.","job-detail"));
+      } else {
+        row.append(element("p","저장된 파일 확인 결과가 올바르지 않습니다. 새로고침 후 작업 상태를 확인하세요.","job-detail error"));
+      }
+    }
+    if (job.state === "complete" && !job.spec.directory && job.source_meta.modified_at) {
+      const modified = new Date(job.source_meta.modified_at);
+      if (!Number.isNaN(modified.valueOf())) proof.append(element("p", (job.spec.upload ? "PC 수정 시각 보존 · " : "원본 수정 시각 보존 · ") + modified.toLocaleString("ko-KR"), "job-detail"));
+    }
+    if (job.state === "complete") row.append(proof);
+    return row;
+  });
+  results.forEach((result, index) => {
+    if (result.status === "rejected") rows.push(element("li", requestedNodes[index] + " 작업 기록을 연결할 수 없습니다.", "error"));
+  });
+  if (!rows.length) rows.push(element("li", jobs.length ? "이름·상태 조건에 맞는 작업이 없습니다." : "아직 복사 작업이 없습니다.", "empty"));
+  byId("jobs").replaceChildren(...rows);
+}
+
+async function refreshJobs() {
+  if (!active || jobsLoading) return;
+  jobsLoading = true;
+  updateJobControls();
+  const epoch = loginEpoch;
+  const viewToken = jobsViewToken;
+  const selectedNode = byId("jobs-node").value;
+  const requestedNodes = selectedNode ? [selectedNode] : [...nodes];
+  try {
+    const results = await Promise.allSettled(requestedNodes.map(async node => {
+      const target = await api(pathURL("/api/uploads/target", {node}));
+      if (target.node !== node || !/^[a-f0-9]{64}$/.test(target.receiver_identity)) throw new Error("작업 서버의 등록 정보를 확인할 수 없습니다.");
+      const identity = target.receiver_identity;
+      const jobs = await api(pathURL("/api/jobs", {node}), undefined, undefined, {"X-NTM-Target-Identity":identity});
+      if (!Array.isArray(jobs) || jobs.some(job => job.spec?.target_node !== node || !/^[a-f0-9]{64}$/.test(job.spec?.id))) throw new Error("작업 목록의 서버가 요청한 대상과 다릅니다.");
+      return {node,identity,jobs};
+    }));
+    if (!active || epoch !== loginEpoch || viewToken !== jobsViewToken || selectedNode !== byId("jobs-node").value) return;
+    jobsSnapshot = {results,requestedNodes,selectedNode};
+    renderJobs();
+  } catch (error) {
+    if (active && epoch === loginEpoch && viewToken === jobsViewToken) {
+      jobsSnapshot = null; displayedJobs = []; displayedJobsIdentity = "";
+      byId("jobs-count").textContent = "";
+      byId("jobs").replaceChildren(element("li", error.message, "error"));
+    }
+  } finally {
+    jobsLoading = false;
+    updateJobControls();
+    if (active && epoch === loginEpoch && viewToken !== jobsViewToken) void refreshJobs();
+  }
+}
+
+function jobBatchIDs(action) {
+  return displayedJobs.filter(job => !job.spec.upload && job.spec.target_node === byId("jobs-node").value &&
+    (action === "pause" ? ["queued","running","reconnecting"].includes(job.state) : job.state === "paused"))
+    .map(job => job.spec.id);
+}
+function updateJobControls() {
+  const enabled = active && !jobsLoading && !jobsPending && Boolean(displayedJobsIdentity) && Boolean(byId("jobs-node").value);
+  for (const action of ["pause","resume"]) {
+    const ids = jobBatchIDs(action);
+    byId("jobs-" + action).disabled = !enabled || ids.length === 0;
+  }
+  for (const id of ["jobs-node","jobs-state","jobs-filter"]) byId(id).disabled = jobsPending;
+}
+byId("jobs-node").addEventListener("change", () => {
+  jobsSnapshot = null; byId("jobs-count").textContent = "";
+  ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
+  byId("jobs").replaceChildren(); byId("jobs-message").textContent = "";
+  updateJobControls(); void refreshJobs();
+});
+function filterJobs() {
+  ++jobsViewToken;
+  renderJobs();
+  byId("jobs-message").textContent = "";
+  updateJobControls();
+}
+byId("jobs-state").addEventListener("change", filterJobs);
+byId("jobs-filter").addEventListener("input", filterJobs);
+
+async function commandDisplayedCopies(action) {
+  if (byId("jobs-" + action).disabled || jobsPending) return;
+  const ids = jobBatchIDs(action), node = byId("jobs-node").value, identity = displayedJobsIdentity;
+  const epoch = loginEpoch;
+  jobsPending = true; updateJobControls();
+  try {
+    const result = await api(pathURL("/api/jobs/batch", {node}), {ids, action}, undefined, {"X-NTM-Target-Identity":identity});
+    if (!active || epoch !== loginEpoch) return;
+    if (result.node !== node || result.action !== action || !Number.isInteger(result.changed) || !Number.isInteger(result.skipped) ||
+        result.changed < 0 || result.skipped < 0 || typeof result.active_cancellation_requested !== "boolean" ||
+        result.changed + result.skipped + Number(result.active_cancellation_requested) !== ids.length) throw new Error("응답 결과를 확인할 수 없습니다.");
+    byId("jobs-message").textContent = result.changed + "개 상태 변경 · " + result.skipped + "개 현재 상태 유지" +
+      (result.active_cancellation_requested ? " · 실행 중인 복사에 중단을 요청했습니다. 완료 직전이면 끝날 수 있습니다." : "") +
+      (action === "resume" ? " · 대기열에서 순차 재개합니다." : "");
+  } catch (error) {
+    if (active && epoch === loginEpoch) byId("jobs-message").textContent = error.message + " 자동 재시도하지 않았습니다. 새로고침 후 상태를 확인하세요.";
+  } finally {
+    jobsPending = false;
+    if (active && epoch === loginEpoch) await refreshJobs();
+    updateJobControls();
+  }
+}
+byId("jobs-pause").addEventListener("click", () => void commandDisplayedCopies("pause"));
+byId("jobs-resume").addEventListener("click", () => void commandDisplayedCopies("resume"));
+
+async function openWorkspace() {
+  const data = await api("/api/nodes");
+  nodes = data.nodes;
+  localNode = data.local;
+  active = true;
+  ++loginEpoch;
+  loginPanel.hidden = true;
+  workspace.hidden = false;
+  byId("logout").hidden = false;
+  byId("security").hidden = false;
+  byId("connections").hidden = false;
+  byId("discovery").hidden = false;
+  byId("connected-node").textContent = "현재 열어 둔 NAS: " + nodeLabel(data.local);
+  setOptions(byId("jobs-node"), [{id:"",label:"모든 NAS"}, ...nodes.map(id => ({id,label:nodeLabel(id)}))]);
+  for (const panel of [source, target]) {
+    setOptions(panel.node, nodes.map(id => ({ id, label: nodeLabel(id) })));
+  }
+  target.node.value = nodes.find(id => id !== data.local) || data.local;
+  await Promise.all([loadShares(source), loadShares(target), refreshJobs()]);
+}
+
+async function openDiscoveredShare(id, token) {
+  if (!active || token !== discoveryToken) return;
+  try {
+    source.node.value = localNode;
+    await loadShares(source);
+    if (!active || token !== discoveryToken || source.node.value !== localNode ||
+        !Array.from(source.share.options).some(option => option.value === id)) return;
+    source.share.value = id;
+    await listFiles(source);
+    if (active && token === discoveryToken && source.identity?.length === 64 && Array.isArray(source.entries)) {
+      byId("discovery-panel").hidden = true;
+      source.root.parentElement.scrollIntoView({block:"start"});
+    }
+  } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+}
+
+function renderDiscoveryResult(result, token) {
+    const labels = {configured: "열 수 있는 폴더", candidate: "읽기 전용으로 연결할 수 있는 폴더", unmapped: "아직 연결하지 않은 공유 · 설치 시 접근 범위 선택 필요", unavailable: "경로 또는 컨테이너 읽기 권한 확인 필요", restricted: "DSM 목록·읽기 권한 제한", excluded: "접근 대상에서 제외"};
+    byId("discovery-results").replaceChildren(...result.shares.map(share => {
+      const row = element("li", "");
+      row.dataset.state = share.state;
+      const status = element("p", labels[share.state] || "상태 확인 필요", "job-detail");
+      row.append(element("strong", share.name), status);
+      if (share.state === "configured" && share.export_id) {
+        const browse = element("button", "이 공유 열기", "quiet");
+        browse.addEventListener("click", async () => {
+          if (!active || token !== discoveryToken) return;
+          try {
+            source.node.value = localNode;
+            await loadShares(source);
+            if (!active || token !== discoveryToken || source.node.value !== localNode ||
+                !Array.from(source.share.options).some(option => option.value === share.export_id)) return;
+            source.share.value = share.export_id;
+            await listFiles(source);
+          } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+        });
+        row.append(browse);
+      }
+      if (share.state === "candidate" && share.approval_token) {
+        let connectedID = "";
+        const label = element("label", "", "check");
+        const confirm = document.createElement("input");
+        confirm.type = "checkbox";
+        label.append(confirm, document.createTextNode("이 공유를 관리자와 등록된 상대 서버에 읽기 전용으로 공개합니다."));
+        const approve = element("button", "이 폴더 연결", "quiet approve-share");
+        approve.disabled = true;
+        confirm.addEventListener("change", () => { approve.disabled = !confirm.checked; });
+        approve.addEventListener("click", async () => {
+          if (row.dataset.state === "configured") { await openDiscoveredShare(connectedID, token); return; }
+          if (!active || token !== discoveryToken || !confirm.checked) return;
+          approve.disabled = true; confirm.disabled = true;
+          try {
+            const approved = await api("/api/discovery/approve", {token:share.approval_token, dsm_path:share.dsm_path, confirmed:true});
+            if (!active || token !== discoveryToken) return;
+            row.dataset.state = "configured";
+            status.textContent = "승인 완료 · 읽기 전용 연결";
+            approve.textContent = "폴더 열기";
+            approve.disabled = false;
+            connectedID = approved.id;
+            await Promise.all([refreshApprovedShares(), loadShares(source), loadShares(target)]);
+            byId("discovery-message").textContent = "읽기 전용 공유를 연결했습니다. 원본 파일은 변경하지 않았습니다.";
+            await openDiscoveredShare(connectedID, token);
+          } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+        });
+        row.append(label, approve);
+      }
+      return row;
+    }));
+    byId("discovery-message").textContent = result.source === "mounted" ? "연결한 폴더를 골라 열어 주세요. DSM에 다시 로그인할 필요가 없습니다." : "공유 " + result.shares.length + "개 확인 · DSM 로그아웃 완료.";
+}
+
+function enableDiscoveryForm() {
+  byId("discovery-form").querySelectorAll("input, button").forEach(field => { field.disabled = !active || !discoveryEnabled || discoveryPending; });
+}
+async function refreshApprovedShares() {
+  const token = discoveryToken;
+  const rows = await api("/api/discovery/approved");
+  if (!active || token !== discoveryToken) return;
+  byId("approved-shares").replaceChildren(...rows.map(share => {
+    const row = element("li", "");
+    row.dataset.share = share.id;
+    row.append(element("strong", share.name), element("p", (share.state === "active" ? "읽기 전용 연결" : "연결 상태 확인 필요"), "job-detail"));
+    const remove = element("button", "연결 해제", "quiet remove-share");
+    let confirmed = false;
+    remove.addEventListener("click", async () => {
+      if (!confirmed) { confirmed = true; remove.textContent = "새 접근 차단 확인 · 해제"; return; }
+      remove.disabled = true;
+      try {
+        await api("/api/discovery/remove", {id:share.id, identity:share.identity});
+        if (!active || token !== discoveryToken) return;
+        await Promise.all([refreshApprovedShares(), loadShares(source), loadShares(target)]);
+        byId("discovery-results").replaceChildren();
+        byId("discovery-message").textContent = "공유 연결을 해제했습니다. 파일은 보존했습니다.";
+      } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+      finally { remove.disabled = false; }
+    });
+    row.append(remove);
+    return row;
+  }));
+}
+byId("discovery").addEventListener("click", async () => {
+  const panel = byId("discovery-panel");
+  panel.hidden = !panel.hidden;
+  if (panel.hidden) { byId("dsm-password").value = ""; byId("dsm-otp").value = ""; return; }
+  const token = discoveryToken;
+  discoveryEnabled = false;
+  enableDiscoveryForm();
+  try {
+    const settings = await api("/api/discovery");
+    if (!active || token !== discoveryToken) return;
+    discoveryEnabled = settings.enabled;
+    byId("discovery-origin").textContent = settings.enabled ? "DSM 주소 · " + settings.origin : "DSM 주소와 접근을 허용할 공유를 먼저 설정하세요.";
+    const mappings = [...(settings.volumes || []).map(volume => ({...volume, scope:"볼륨"})),
+      ...(settings.mounted_shares || []).map(share => ({...share, scope:"지정 공유"}))];
+    byId("discovery-volumes").replaceChildren(...mappings.map(mapping => element("li", mapping.scope + " · " + mapping.dsm_path, "job-detail")));
+    enableDiscoveryForm();
+    await refreshApprovedShares();
+    const mounted = await api("/api/discovery/mounted");
+    if (active && token === discoveryToken) renderDiscoveryResult(mounted, token);
+  } catch (error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+});
+byId("discovery-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!active || !discoveryEnabled || discoveryPending) return;
+  const token = ++discoveryToken;
+  discoveryPending = true;
+  const credentials = {account: byId("dsm-account").value, password: byId("dsm-password").value, otp: byId("dsm-otp").value};
+  byId("dsm-password").value = "";
+  byId("dsm-otp").value = "";
+  enableDiscoveryForm();
+  byId("discovery-results").replaceChildren();
+  byId("discovery-message").textContent = "공유 목록을 조회하고 있습니다.";
+  try {
+    const result = await api("/api/discovery/scan", credentials);
+    if (!active || token !== discoveryToken) return;
+    renderDiscoveryResult(result, token);
+    await refreshApprovedShares();
+  } catch (error) {
+    if (active && token === discoveryToken) byId("discovery-message").textContent = error.message;
+  } finally {
+    credentials.password = ""; credentials.otp = "";
+    discoveryPending = false;
+    enableDiscoveryForm();
+  }
+});
+
+async function loadConnectionSettings() {
+  const token = ++settingsToken;
+  const list = byId("connection-list");
+  list.replaceChildren(element("li", "연결 정보를 불러오는 중입니다.", "empty"));
+  try {
+    const settings = await api("/api/settings");
+    if (!active || token !== settingsToken) return;
+    byId("local-identity").value = JSON.stringify(settings.identity, null, 2);
+    byId("local-fingerprint").textContent = settings.identity.fingerprint;
+    byId("local-shares").textContent = "허용 공유 · " + settings.shares.map(share => share.id + (share.writable ? " (읽기·쓰기)" : " (읽기 전용)")).join(", ");
+    const rows = settings.peers.map(peer => {
+      const row = element("li", "");
+      row.dataset.node = peer.id;
+      row.append(element("strong", peer.id + " · " + peer.origin), element("p", "SHA-256 " + peer.fingerprint, "job-detail"), element("p", "연결 확인 중", "connection-state muted"));
+      if (peer.removable) {
+        const remove = element("button", "등록 해제", "quiet remove-peer");
+        let confirmed = false;
+        remove.addEventListener("click", async () => {
+          if (!confirmed) {
+            confirmed = true;
+            remove.textContent = "지문 확인 후 해제";
+            row.append(element("p", "위 서버와 인증서 지문을 확인하고 다시 누르세요. 연결 등록만 해제하며 파일과 작업 기록은 보존합니다.", "job-detail"));
+            return;
+          }
+          remove.disabled = true;
+          try {
+            await api("/api/peers/remove", {id: peer.id, fingerprint: peer.fingerprint, origin: peer.origin});
+            notice.textContent = peer.id + " 서버 등록을 해제했습니다. 상대 서버의 등록은 해당 서버에서 관리하세요.";
+            await openWorkspace();
+            await loadConnectionSettings();
+          } catch (error) {
+            notice.textContent = error.message;
+            confirmed = false;
+            remove.textContent = "등록 해제";
+            remove.disabled = false;
+            await loadConnectionSettings();
+          }
+        });
+        row.append(remove);
+      } else row.append(element("p", "설정 파일에서 등록한 서버입니다.", "muted"));
+      return row;
+    });
+    list.replaceChildren(...(rows.length ? rows : [element("li", "등록된 상대 서버가 없습니다.", "empty")]));
+    await Promise.all(settings.peers.map(async (peer, index) => {
+      const status = rows[index].querySelector(".connection-state");
+      try {
+        const result = await api(pathURL("/api/peers/status", { node: peer.id }));
+        if (!active || token !== settingsToken) return;
+        status.textContent = ({connected: "인증된 연결", draining: "등록 해제 대기 · 새 통신 차단 중", unavailable: "연결할 수 없음 · 상대 서버의 역방향 등록도 확인하세요.", identity_mismatch: "서버 정보 불일치 · 등록 정보를 확인하세요."})[result.state] || "상태 확인 실패";
+        rows[index].dataset.state = result.state;
+      } catch (error) {
+        if (active && token === settingsToken) status.textContent = error.message;
+      }
+    }));
+  } catch (error) {
+    if (active && token === settingsToken) list.replaceChildren(element("li", error.message, "error"));
+  }
+}
+
+byId("connections").addEventListener("click", () => {
+  const panel = byId("connection-settings");
+  panel.hidden = !panel.hidden;
+  if (!panel.hidden) loadConnectionSettings(); else ++settingsToken;
+});
+byId("check-connections").addEventListener("click", loadConnectionSettings);
+byId("peer-identity").addEventListener("input", () => {
+  pairIdentity = null;
+  byId("confirm-peer").checked = false;
+  byId("confirm-peer").disabled = true;
+  byId("register-peer").disabled = true;
+  try {
+    const identity = JSON.parse(byId("peer-identity").value);
+    if (identity?.version !== 1 || typeof identity.id !== "string" || typeof identity.origin !== "string" ||
+      !/^https:\/\//.test(identity.origin) || !/^[a-f0-9]{64}$/.test(identity.fingerprint) || typeof identity.certificate !== "string") throw new Error();
+    pairIdentity = identity;
+    byId("pair-preview").textContent = identity.id + " · " + identity.origin + " · SHA-256 " + identity.fingerprint;
+    byId("confirm-peer").disabled = false;
+  } catch {
+    byId("pair-preview").textContent = "상대 서버의 공개 등록 정보를 모두 붙여넣으세요.";
+  }
+});
+byId("confirm-peer").addEventListener("change", () => { byId("register-peer").disabled = pairingPending || !pairIdentity || !byId("confirm-peer").checked; });
+byId("pair-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (pairingPending || !pairIdentity || !byId("confirm-peer").checked) return;
+  const identity = pairIdentity;
+  pairingPending = true;
+  byId("register-peer").disabled = true;
+  try {
+    await api("/api/peers", { identity, confirmed_fingerprint: identity.fingerprint });
+    notice.textContent = identity.id + " 서버를 등록했습니다. 상대 서버에서도 이 서버를 등록하세요.";
+    byId("peer-identity").value = "";
+    pairIdentity = null;
+    byId("confirm-peer").checked = false;
+    byId("confirm-peer").disabled = true;
+    byId("pair-preview").textContent = "";
+    await openWorkspace();
+    await loadConnectionSettings();
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    pairingPending = false;
+    byId("register-peer").disabled = !pairIdentity || !byId("confirm-peer").checked;
+  }
+});
+
+for (const panel of [source, target]) {
+  panel.root.querySelector(".search-open").addEventListener("click", () => {
+    panel.root.querySelector(".search-form").hidden = false;
+    panel.root.querySelector(".search-form button").disabled = !!panel.searchAbort;
+    panel.root.querySelector(".search-query").focus();
+  });
+  panel.root.querySelector(".search-form").addEventListener("submit", event => {
+    event.preventDefault(); searchFiles(panel,panel.root.querySelector(".search-query").value);
+  });
+  panel.root.querySelector(".search-close").addEventListener("click", () => listFiles(panel));
+  panel.filter.addEventListener("input", () => renderFiles(panel));
+  panel.sort.addEventListener("change", () => renderFiles(panel));
+  for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
+  panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
+  panel.node.addEventListener("change", () => loadShares(panel));
+  panel.share.addEventListener("change", () => navigateFolder(panel,"."));
+  panel.root.querySelector(".up").addEventListener("click", () => {
+    navigateFolder(panel,panel.path.split("/").slice(0, -1).join("/") || ".");
+  });
+}
+byId("sign-in").addEventListener("submit", async event => {
+  event.preventDefault();
+  const password = byId("password");
+  const button = event.target.querySelector("button");
+  button.disabled = true;
+  byId("login-error").textContent = "";
+  byId("login-info").textContent = "";
+  try {
+    await api("/api/login", { password: password.value });
+    await openWorkspace();
+  } catch (error) {
+    byId("login-error").textContent = error.message;
+  } finally {
+    password.value = "";
+    button.disabled = false;
+  }
+});
+byId("security").addEventListener("click", () => {
+  if (passwordPending) return;
+  const panel = byId("security-panel");
+  panel.hidden = !panel.hidden;
+  clearPasswordForm();
+  byId("password-message").textContent = "";
+  if (!panel.hidden) byId("current-password").focus();
+});
+byId("password-cancel").addEventListener("click", () => {
+  if (passwordPending) return;
+  clearPasswordForm(); byId("security-panel").hidden = true;
+});
+byId("password-change").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!active || passwordPending) return;
+  byId("password-message").textContent = "";
+  let current = byId("current-password").value;
+  let replacement = byId("new-password").value;
+  let confirmation = byId("confirm-password").value;
+  clearPasswordForm();
+  if (replacement !== confirmation || new TextEncoder().encode(replacement).length < 12 || new TextEncoder().encode(replacement).length > 1024) {
+    current = replacement = confirmation = "";
+    byId("password-message").textContent = "새 비밀번호의 길이와 확인 입력이 일치하는지 확인하세요.";
+    return;
+  }
+  passwordPending = true;
+  const controls = [...event.target.querySelectorAll("input, button")];
+  controls.forEach(control => { control.disabled = true; });
+  try {
+    const pending = api("/api/password", {current_password: current, new_password: replacement});
+    current = replacement = confirmation = "";
+    await pending;
+    showLogin();
+    byId("login-error").textContent = "";
+    byId("login-info").textContent = "비밀번호를 변경했습니다. 새 비밀번호로 다시 로그인하세요.";
+    byId("password").focus();
+  } catch (error) {
+    byId("password-message").textContent = error.message;
+  } finally {
+    current = replacement = confirmation = "";
+    passwordPending = false;
+    controls.forEach(control => { control.disabled = false; });
+    clearPasswordForm();
+  }
+});
+function copyViewUnchanged(plan) {
+  return active && plan.epoch === loginEpoch && source.token === plan.sourceToken && target.token === plan.targetToken &&
+    target.node.value === plan.node && target.share.value === plan.share && target.path === plan.path &&
+    source.identity === plan.sourceIdentity && target.identity === plan.identity && Number(byId("copy-rate").value) === plan.rate;
+}
+
+function clearCopyRecovery() {
+  copyRecovery = null;
+  byId("copy-recovery").hidden = true;
+  byId("copy-recovery-path").textContent = "";
+  byId("copy-recovery-message").textContent = "";
+}
+
+async function keyedCopyRequest(plan, item) {
+  const {directory = false, ...selection} = item;
+  const key = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2,"0")).join("");
+  const encoded = new TextEncoder().encode("ntm-copy-request-v1\n" + plan.identity + "\n" + key);
+  const id = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",encoded)), byte => byte.toString(16).padStart(2,"0")).join("");
+  const body = {source:selection,directory,target_node:plan.node,target_share:plan.share,target_path:plan.path,
+    expected_source_identity:plan.sourceIdentity,request_key:key,...(plan.rate ? {max_bytes_per_second:plan.rate} : {})};
+  return {body,id,identity:plan.identity,epoch:plan.epoch};
+}
+
+function validateCopyReply(reply, request) {
+  const expected = request.body;
+  if (!reply?.spec || reply.spec.id !== request.id || reply.spec.upload || reply.spec.target_node !== expected.target_node || reply.spec.target_share !== expected.target_share ||
+      (reply.spec.target_path || ".") !== expected.target_path || reply.spec.source?.node !== expected.source.node || reply.spec.source?.share !== expected.source.share ||
+      reply.spec.source?.path !== expected.source.path || reply.spec.name !== expected.source.path.split("/").at(-1) || Boolean(reply.spec.directory) !== expected.directory ||
+      reply.spec.expected_source_identity !== expected.expected_source_identity || (reply.spec.max_bytes_per_second || 0) !== (expected.max_bytes_per_second || 0)) {
+    throw new Error("복사 응답이 원래 요청의 ID·원본·대상과 다릅니다. 작업 기록을 확인하세요.");
+  }
+}
+
+function showCopyRecovery(request, message) {
+  copyRecovery = request;
+  const body = request.body;
+  byId("copy-recovery-path").textContent = body.source.node + " / " + body.source.share + " / " + body.source.path + " → " +
+    body.target_node + " / " + body.target_share + " / " + (body.target_path === "." ? "" : body.target_path + "/") + body.source.path.split("/").at(-1);
+  byId("copy-recovery-message").textContent = message;
+  byId("copy-recovery").hidden = false;
+}
+
+async function recoverCopyRequest() {
+  if (!active || copyPending || uploadPending || !copyRecovery) return;
+  const request = copyRecovery;
+  copyPending = true; copyAbort = new AbortController(); updateCopy();
+  try {
+    const reply = await api("/api/jobs",request.body,copyAbort.signal,{"X-NTM-Target-Identity":request.identity});
+    validateCopyReply(reply,request);
+    if (active && request.epoch === loginEpoch && copyRecovery === request) {
+      clearCopyRecovery();
+      notice.textContent = "같은 요청의 작업 " + request.id.slice(0,12) + "을 확인했습니다. 일시정지 상태라면 작업 기록에서 이어받기를 선택하세요.";
+    }
+  } catch (error) {
+    if (active && request.epoch === loginEpoch && copyRecovery === request) byId("copy-recovery-message").textContent = error.message + " 자동 재시도하지 않았습니다.";
+  } finally {
+    copyPending = false; copyAbort = null; updateCopy();
+    if (active) await refreshJobs();
+  }
+}
+
+byId("copy-retry").addEventListener("click",recoverCopyRequest);
+byId("copy-dismiss").addEventListener("click",()=>{ if (!copyPending) { clearCopyRecovery(); updateCopy(); } });
+
+async function submitCopyPlan(plan) {
+  if (!copyViewUnchanged(plan) || copyPending) { clearCopyPlan(); return; }
+  clearCopyPlan();
+  copyPending = true; copyAbort = new AbortController(); updateCopy();
+  let registered = 0;
+  let attempted = "";
+  let request = null;
+  try {
+    for (const item of plan.items) {
+      if (!copyViewUnchanged(plan)) throw new Error("파일 창 또는 로그인 상태가 바뀌어 후속 등록을 중단했습니다.");
+      attempted = item.path;
+      const candidate = await keyedCopyRequest(plan,item);
+      if (!copyViewUnchanged(plan)) throw new Error("파일 창 또는 로그인 상태가 바뀌어 후속 등록을 중단했습니다.");
+      request = candidate;
+      const reply = await api("/api/jobs",request.body,copyAbort.signal,{"X-NTM-Target-Identity":plan.identity});
+      validateCopyReply(reply,request);
+      request = null;
+      ++registered;
+      if (plan.epoch === loginEpoch) notice.textContent = "복사 등록 " + registered + " / " + plan.items.length + "개";
+    }
+    if (plan.epoch === loginEpoch) notice.textContent = plan.items.length === 1 ? "복사 작업을 등록했습니다." : plan.items.length + "개 복사 작업을 대기열에 등록했습니다.";
+  } catch (error) {
+    if (request && plan.epoch === loginEpoch && active && (!error.status || error.status >= 500)) showCopyRecovery(request,error.message);
+    if (plan.epoch === loginEpoch && active) notice.textContent = "등록 확인 " + registered + " / " + plan.items.length + "개 · " + attempted + "에서 중단했습니다. " +
+      error.message + " 현재 항목의 등록 여부를 작업 기록에서 확인하세요. 이후 항목은 등록하지 않았고, 이미 등록된 작업은 계속합니다.";
+  } finally {
+    copyPending = false; copyAbort = null;
+    if (plan.epoch === loginEpoch && (plan.items.length > 1 || registered !== plan.items.length)) { clearFileSelection(source); updateSelection(source); }
+    updateCopy();
+    if (active) await refreshJobs();
+  }
+}
+
+copyButton.addEventListener("click", async () => {
+  if (copyButton.disabled) return;
+  const plan = {items:[...source.selected.values()].map(item=>({...item.selection})),node:target.node.value,share:target.share.value,
+    path:target.path,sourceToken:source.token,targetToken:target.token,epoch:loginEpoch,rate:Number(byId("copy-rate").value),sourceIdentity:source.identity,identity:target.identity};
+  const names = plan.items.map(item=>item.path.split("/").at(-1));
+  if (new Set(names).size !== names.length) { notice.textContent = "선택한 항목에 같은 저장 이름이 있습니다. 항목을 나누거나 다른 대상 폴더를 사용하세요."; return; }
+  copyPending = true; copyAbort = new AbortController(); updateCopy();
+  try {
+    const identity = await api(pathURL("/api/uploads/target",{node:plan.node}),undefined,copyAbort.signal);
+    if (!copyViewUnchanged(plan)) return;
+    if (identity.node !== plan.node || identity.receiver_identity !== plan.identity) throw new Error("대상 서버의 등록 정보가 바뀌었습니다. 파일 목록을 새로고침하세요.");
+  } catch (error) { if (plan.epoch === loginEpoch) notice.textContent = error.name === "AbortError" ? "복사 등록 준비를 중단했습니다." : error.message; return; }
+  finally { copyPending = false; copyAbort = null; updateCopy(); }
+  if (plan.items.length === 1) { await submitCopyPlan(plan); return; }
+  copyPlan = plan;
+  byId("copy-destination").textContent = plan.items.length + "개 → " + plan.node + " / " + plan.share + " / " + (plan.path === "." ? "" : plan.path) + " · 속도 " + (plan.rate ? size(plan.rate) + "/s" : "제한 없음");
+  byId("copy-preview").replaceChildren(...plan.items.map(item=>element("li",(item.directory ? "폴더 · " : "파일 · ")+item.path)));
+  byId("copy-confirmation").hidden = false;
+  byId("copy-confirm").focus();
+});
+byId("copy-cancel").addEventListener("click",clearCopyPlan);
+byId("copy-rate").addEventListener("change",clearCopyPlan);
+byId("copy-stop").addEventListener("click",()=>copyAbort?.abort());
+byId("copy-confirm").addEventListener("click",()=>{ if (copyPlan) submitCopyPlan(copyPlan); });
+byId("select-visible").addEventListener("click",()=>{
+  if (byId("select-visible").disabled) return;
+  source.selected = new Map(source.visibleEntries.map(item=>[item.selection.path,item]));
+  source.anchor = null; updateSelection(source);
+});
+byId("clear-selection").addEventListener("click",()=>{ if (!copyPending) { clearFileSelection(source); updateSelection(source); } });
+byId("download").addEventListener("click", () => {
+  if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
+  const link = document.createElement("a");
+  link.href = pathURL("/api/download", {...source.selection,source_identity:source.identity});
+  link.download = source.selection.path.split("/").at(-1);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  notice.textContent = "PC에 저장을 시작했습니다. 브라우저의 다운로드 목록에서 확인할 수 있습니다.";
+});
+
+function hashUploadFile(file, signal) {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker("/upload-hash-worker.js", {type:"module"});
+    const abort = () => { cleanup(); reject(new DOMException("Upload stopped", "AbortError")); };
+    const cleanup = () => { worker.terminate(); signal.removeEventListener("abort", abort); };
+    if (signal.aborted) { abort(); return; }
+    signal.addEventListener("abort", abort, {once:true});
+    worker.onerror = () => { cleanup(); reject(new Error("파일 해시 계산기를 시작할 수 없습니다.")); };
+    worker.onmessage = ({data}) => {
+      if (data.error) { cleanup(); reject(new Error(data.error)); }
+      else if (data.sha256) { cleanup(); resolve(data.sha256); }
+      else byId("upload-status").textContent = "보낼 파일을 확인하는 중 · " + Math.floor(data.bytes / Math.max(1,file.size) * 100) + "%";
+    };
+    worker.postMessage(file);
+  });
+}
+function validateUploadReply(item, destination, file, digest) {
+  if (!item?.spec?.upload || !/^[a-f0-9]{64}$/.test(item.spec.id) || item.spec.target_node !== destination.node ||
+      item.spec.target_share !== destination.share || (item.spec.target_path || ".") !== destination.path || item.spec.name !== destination.name ||
+      item.receiver_identity !== destination.receiverIdentity || item.source_meta?.sha256 !== digest || item.source_meta?.size !== file.size || !Number.isSafeInteger(item.bytes) || item.bytes < 0 || item.bytes > file.size) {
+    throw new Error("업로드 응답이 선택한 파일·대상과 다릅니다. 자동 재시도하지 않았습니다.");
+  }
+  if (Date.parse(item.source_meta.modified_at) !== file.lastModified) throw new Error("수신 응답의 수정 시각이 선택한 PC 파일과 다릅니다. 부분 파일을 보존했습니다.");
+}
+byId("upload-file").addEventListener("change", () => {
+  byId("upload-name").value = byId("upload-file").files[0]?.name || "";
+  byId("upload-rename").checked = false;
+  byId("upload-name-label").hidden = true;
+  updateCopy();
+});
+byId("upload-rename").addEventListener("change",()=>{
+  byId("upload-name-label").hidden = !byId("upload-rename").checked;
+  if (byId("upload-rename").checked) byId("upload-name").focus();
+  else byId("upload-name").value = byId("upload-file").files[0]?.name || "";
+});
+byId("upload-stop").addEventListener("click", () => uploadAbort?.abort());
+byId("upload-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!active || uploadPending || byId("upload-start").disabled) return;
+  const file = byId("upload-file").files[0];
+  if (!file || !Number.isSafeInteger(file.size) || file.size > 64 * 1024 ** 3) { byId("upload-status").textContent = "파일 크기는 최대 64 GiB입니다."; return; }
+  const destination = {node:target.node.value,share:target.share.value,path:target.path,
+    name:byId("upload-rename").checked ? byId("upload-name").value : file.name,receiverIdentity:target.identity};
+  if (!destination.name.trim()) { byId("upload-status").textContent = "다른 이름으로 저장하려면 새 파일 이름을 입력하세요."; return; }
+  uploadPending = true;
+  const controller = uploadAbort = new AbortController();
+  let current = null;
+  let complete = false;
+  updateCopy();
+  try {
+    const targetIdentity = await api(pathURL("/api/uploads/target", {node:destination.node}), undefined, controller.signal);
+    if (targetIdentity.node !== destination.node || targetIdentity.receiver_identity !== destination.receiverIdentity) throw new Error("대상 서버의 등록 정보가 바뀌었습니다. 파일 목록을 새로고침하세요.");
+    byId("upload-status").textContent = "보낼 파일을 확인하고 있습니다. 저장할 NAS: " + nodeLabel(destination.node);
+    const digest = await hashUploadFile(file, controller.signal);
+    if (controller.signal.aborted) throw new DOMException("Upload stopped", "AbortError");
+    byId("upload-status").textContent = "이전에 보낸 부분이 있는지 확인하고 있습니다.";
+    current = await api("/api/uploads/begin", {target_node:destination.node,target_share:destination.share,target_path:destination.path,
+      name:destination.name,size:file.size,sha256:digest,modified_at:new Date(file.lastModified).toISOString(),receiver_identity:destination.receiverIdentity}, controller.signal);
+    validateUploadReply(current,destination,file,digest);
+    for (let offset = current.bytes; offset < file.size;) {
+      const buffer = await file.slice(offset, offset + 1048576).arrayBuffer();
+      try {
+        const chunkHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",buffer)),byte => byte.toString(16).padStart(2,"0")).join("");
+        const response = await fetch(pathURL("/api/uploads/chunk", {node:destination.node,id:current.spec.id,offset,sha256:chunkHash,receiver:destination.receiverIdentity}),
+          {method:"POST",headers:{"Content-Type":"application/octet-stream"},body:buffer,signal:controller.signal});
+        const reply = await response.json();
+        if (!response.ok) { if (response.status === 401) showLogin(); throw new Error(reply.error || "청크 수신 결과를 확인할 수 없습니다."); }
+        validateUploadReply(reply,destination,file,digest);
+        if (reply.bytes !== offset + buffer.byteLength) throw new Error("청크 수신 위치가 일치하지 않습니다. 다시 파일을 선택해 검증하세요.");
+        current = reply; offset = current.bytes;
+        byId("upload-status").textContent = "파일 보내는 중 · " + size(offset) + " / " + size(file.size) + " · " + nodeLabel(destination.node);
+      } finally { new Uint8Array(buffer).fill(0); }
+    }
+    byId("upload-status").textContent = "파일을 모두 보냈습니다. 내용이 같은지 마지막으로 확인하고 있습니다.";
+    const result = await api("/api/uploads/finish", {target_node:destination.node,id:current.spec.id,receiver_identity:destination.receiverIdentity},controller.signal);
+    validateUploadReply(result,destination,file,digest);
+    if (result.state !== "complete" || result.bytes !== file.size || result.received_sha256 !== digest) throw new Error("파일 확정 결과를 작업 목록에서 확인하세요.");
+    complete = true;
+    if (active) { byId("upload-status").textContent = "파일 저장 완료 · 파일 내용과 수정한 날짜를 확인했습니다."; await listFiles(target); }
+  } catch(error) {
+    if (active) byId("upload-status").textContent = error.name === "AbortError" ? "요청을 중단했습니다. 작업 목록과 수신 위치를 확인하세요." : error.message;
+  } finally {
+    if (!complete && current && active) { try { await api(pathURL("/api/jobs/action",{node:destination.node}),{id:current.spec.id,action:"pause"},undefined,{"X-NTM-Target-Identity":destination.receiverIdentity}); } catch {} }
+    uploadPending = false; uploadAbort = null;
+    updateCopy();
+    if (active) await refreshJobs();
+  }
+});
+byId("logout").addEventListener("click", async () => {
+  copyAbort?.abort(); clearCopyPlan();
+  try {
+    await api("/api/logout", {});
+    showLogin();
+  } catch (error) {
+    notice.textContent = error.message;
+  }
+});
+byId("new-folder").addEventListener("click", () => {
+  folderTarget = { node: target.node.value, share: target.share.value, path: target.path, identity:target.identity };
+  byId("folder-form").hidden = false;
+  byId("folder-name").focus();
+});
+byId("folder-cancel").addEventListener("click", () => { folderTarget = null; byId("folder-form").hidden = true; });
+byId("folder-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (folderPending || byId("new-folder").disabled || !folderTarget) return;
+  const {identity,...chosenTarget} = folderTarget;
+  const request = { ...chosenTarget, name: byId("folder-name").value };
+  folderPending = true;
+  updateCopy();
+  try {
+    const created = await api("/api/folders", request, undefined, {"X-NTM-Target-Identity":identity});
+    notice.textContent = request.node + " / " + request.share + " / " + created.path + " 폴더를 만들었습니다.";
+    byId("folder-name").value = "";
+    folderTarget = null;
+    byId("folder-form").hidden = true;
+    if (target.node.value === request.node && target.share.value === request.share && target.path === request.path) {
+      await listFiles(target);
+    }
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    folderPending = false;
+    updateCopy();
+  }
+});
+byId("refresh").addEventListener("click", () => { refreshJobs(); listFiles(target); });
+setInterval(refreshJobs, 1600);
+openWorkspace().catch(() => showLogin()).finally(() => {
+  byId("sign-in").querySelector("button").disabled = false;
+});

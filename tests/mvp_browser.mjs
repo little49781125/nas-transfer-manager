@@ -1,0 +1,772 @@
+import { spawn } from "node:child_process";
+import { createHash, X509Certificate } from "node:crypto";
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+
+let raw = "";
+for await (const chunk of process.stdin) raw += chunk;
+const options = JSON.parse(raw);
+const origin = new URL(options.origin);
+const localDocker = options.dockerMode === true && options.localDockerAlias === origin.hostname &&
+  /^ntm-local-[ab]-[a-f0-9]{12}$/.test(origin.hostname) && Number(origin.port) >= 1024;
+if (origin.protocol !== "https:" || origin.hostname !== "127.0.0.1" && !localDocker) throw new Error("Use a disposable loopback node.");
+const leaf = new X509Certificate(await readFile(options.cert));
+const pin = createHash("sha256").update(leaf.publicKey.export({ type: "spki", format: "der" })).digest("base64");
+const chrome = spawn(options.chrome, [
+  "--headless=new", "--disable-background-networking", "--no-first-run", "--no-default-browser-check",
+  "--disable-extensions", "--remote-debugging-port=0", "--window-size=1280,900",
+  "--ignore-certificate-errors-spki-list=" + pin, "--user-data-dir=" + options.profile, "about:blank",
+  ...(localDocker ? ["--no-proxy-server", "--host-resolver-rules=MAP " + origin.hostname + " 127.0.0.1"] : []),
+], { stdio: "ignore", windowsHide: true });
+let ws;
+let closeBrowser;
+const chromeExited = new Promise(resolve => chrome.once("exit", resolve));
+try {
+  const portText = await until(async () => readFile(join(options.profile, "DevToolsActivePort"), "utf8").catch(() => ""));
+  const port = Number(portText.split("\n")[0]);
+  const tabs = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+  const page = tabs.find(tab => tab.type === "page");
+  ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  let counter = 0;
+  const pending = new Map();
+  ws.addEventListener("message", event => {
+    const reply = JSON.parse(event.data);
+    const waiter = pending.get(reply.id);
+    if (!waiter) return;
+    pending.delete(reply.id);
+    if (reply.error) waiter.reject(new Error(reply.error.message));
+    else waiter.resolve(reply.result);
+  });
+  const request = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++counter;
+    pending.set(id, { resolve, reject });
+    ws.send(JSON.stringify({ id, method, params }));
+  });
+  closeBrowser = () => request("Browser.close");
+  const evaluate = async expression => {
+    const value = await request("Runtime.evaluate", { expression, returnByValue: true });
+    if (value.exceptionDetails) throw new Error("Browser expression failed.");
+    return value.result.value;
+  };
+  await request("Page.navigate", { url: options.origin });
+  await until(() => evaluate("document.querySelector('#password')?.type === 'password' && document.querySelector('#sign-in button')?.disabled === false"));
+  await evaluate("document.querySelector('#password').value = " + JSON.stringify(options.password) +
+    ";document.querySelector('#sign-in button').click()");
+  try { await until(() => evaluate(options.dockerMode ?
+    "document.querySelector('#workspace')?.hidden === false && document.querySelector('#source .node').options.length === 2" :
+    "document.querySelector('#workspace')?.hidden === false && " +
+    "Array.from(document.querySelectorAll('#source .files button')).some(button => button.title === 'hello-demo-a.txt') && " +
+    "document.querySelector('#target .share').value === 'received' && source.identity?.length===64 && target.identity?.length===64"
+  )); } catch (error) {
+    console.error(await evaluate("JSON.stringify({loginError:document.querySelector('#login-error')?.textContent,workspaceHidden:document.querySelector('#workspace')?.hidden,source:document.querySelector('#source .files')?.textContent,target:document.querySelector('#target .files')?.textContent})"));
+    throw error;
+  }
+  if (options.dockerMode) {
+    if (!/^hello-demo-[ab]\.txt$/.test(options.helloName)) throw new Error("Synthetic Docker filename required.");
+    if (options.mountedMode) {
+      await evaluate("document.querySelector('#discovery').click()");
+      await until(()=>evaluate("[...document.querySelectorAll('#discovery-results li')].some(row=>row.querySelector('strong')?.textContent==='ntm_p0b' && row.dataset.state==='candidate')"));
+      if(!await evaluate("[...document.querySelectorAll('#discovery-results li')].some(row=>row.querySelector('strong')?.textContent==='ntm_p0b_probe' && !row.querySelector('.approve-share'))")) throw new Error('Denied probe was offered for connection.');
+      if(!await evaluate("document.querySelector('#dsm-account').value==='' && document.querySelector('#dsm-password').value==='' && !document.querySelector('#discovery-form').closest('details').open")) throw new Error('DSM credentials were required for an explicit mounted share.');
+      await evaluate("globalThis.mountedRow=[...document.querySelectorAll('#discovery-results li')].find(row=>row.querySelector('strong')?.textContent==='ntm_p0b');mountedRow.querySelector('input').click();mountedRow.querySelector('.approve-share').click()");
+      await until(()=>evaluate("mountedRow.dataset.state==='configured' && !mountedRow.querySelector('.approve-share').disabled"));
+      await until(()=>evaluate("source.share.value.startsWith('dsm-') && [...document.querySelectorAll('#source .files button')].some(button=>button.title==='사진')"));
+      await evaluate("[...document.querySelectorAll('#source .files button')].find(button=>button.title==='사진').click()");
+      await until(()=>evaluate("[...document.querySelectorAll('#source .files button')].some(button=>button.title==='샘플.txt')"));
+      if(!await evaluate("document.querySelector('#discovery-panel').hidden && [...document.querySelectorAll('#source .files button')].find(button=>button.title==='샘플.txt').getBoundingClientRect().bottom < innerHeight")) throw new Error('Opened file list is hidden below the connection panel.');
+      if(options.screenshot){const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(options.screenshot+'.mounted.png',Buffer.from(shot.data,'base64'));}
+      await request('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await evaluate("document.querySelector('#discovery').click()");
+      if(!await evaluate("document.documentElement.scrollWidth<=390")) throw new Error('Mounted share panel overflows mobile.');
+      await request('Emulation.clearDeviceMetricsOverride');
+      await evaluate("if(!document.querySelector('#discovery-panel').hidden)document.querySelector('#discovery').click()");
+    }
+    for (const [pane,node] of [["source",options.sourceNode],["target",options.targetNode]]) {
+      await evaluate("document.querySelector('#"+pane+" .node').value="+JSON.stringify(node)+";document.querySelector('#"+pane+" .node').dispatchEvent(new Event('change'))");
+    }
+    await until(()=>evaluate("[...source.share.options].some(row=>row.value==='fixtures') && [...target.share.options].some(row=>row.value==='received')"));
+    await evaluate("source.share.value='fixtures';source.share.dispatchEvent(new Event('change'));target.share.value='received';target.share.dispatchEvent(new Event('change'))");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#source .files button')).some(button=>button.title==="+JSON.stringify(options.helloName)+") && target.share.value==='received' && source.identity?.length===64 && target.identity?.length===64"));
+    if (!(await evaluate("document.querySelector('#source-title').textContent.includes('복사할 파일') && document.querySelector('#target-title').textContent.includes('저장할 폴더')"))) throw new Error("Expected file explorer labels.");
+    await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button=>button.title==="+JSON.stringify(options.helloName)+").click()");
+    await until(() => evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy').textContent.includes('여기에 복사')"));
+    await evaluate("globalThis.beforeCopyJobIDs=[...document.querySelectorAll('#jobs li[data-job]')].map(row=>row.dataset.job)");
+    await evaluate("document.querySelector('#copy').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li[data-job]')).some(row=>!beforeCopyJobIDs.includes(row.dataset.job) && row.textContent.includes("+JSON.stringify(options.helloName)+") && row.textContent.includes('검증 완료') && row.textContent.includes('원본 수정 시각 보존'))"));
+    await evaluate("document.querySelector('#refresh').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button=>button.title==="+JSON.stringify(options.helloName)+")"));
+    if (options.screenshot) {
+      const shot=await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
+      await writeFile(options.screenshot,Buffer.from(shot.data,"base64"));
+    }
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until(()=>evaluate("document.documentElement.scrollWidth<=390"));
+    if (options.screenshot) {
+      const shot=await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
+      await writeFile(options.screenshot+".mobile.png",Buffer.from(shot.data,"base64"));
+    }
+    await evaluate("document.querySelector('#logout').click()");
+    await until(()=>evaluate("document.querySelector('#workspace').hidden && !document.querySelector('#sign-in').hidden"));
+    console.log(JSON.stringify({browser:"Chrome headless",runtime:"real Docker apps",login:true,logout:true,
+      twoPanes:true,fileSelectedFromList:true,nameInputRequired:false,copyFromUI:true,remoteFileAppeared:true,
+      SHA256AndMtimeVisible:true,mobileWidth:390,mobileOverflow:false,localDockerAlias:origin.hostname,
+      mountedShareBrowseWithoutDSMCredentials:options.mountedMode===true}));
+  } else if (options.passwordMode) {
+    const fill = async (current, replacement, confirmation) => evaluate(
+      "document.querySelector('#current-password').value=" + JSON.stringify(current) +
+      ";document.querySelector('#new-password').value=" + JSON.stringify(replacement) +
+      ";document.querySelector('#confirm-password').value=" + JSON.stringify(confirmation) +
+      ";document.querySelector('#password-change button').click()");
+    const cleared = "['current-password','new-password','confirm-password'].every(id=>document.getElementById(id).value==='')";
+    await evaluate("document.querySelector('#security').click()");
+    await fill(options.password, options.replacement, options.replacement + " mismatch");
+    await until(() => evaluate("document.querySelector('#password-message').textContent.includes('확인 입력') && " + cleared));
+    await setTimeout(1100);
+    await fill("wrong synthetic current password", options.replacement, options.replacement);
+    await until(() => evaluate("document.querySelector('#password-message').textContent.includes('변경하지 못했습니다') && " + cleared));
+    if (!(await evaluate("document.querySelector('#workspace').hidden === false"))) throw new Error("Wrong current password logged out the legitimate session.");
+    await setTimeout(1100);
+    await fill(options.password, options.replacement, options.replacement);
+    await until(() => evaluate("document.querySelector('#workspace').hidden && document.querySelector('#login-info').textContent.includes('비밀번호를 변경했습니다') && " + cleared));
+    await setTimeout(1100);
+    await evaluate("document.querySelector('#password').value=" + JSON.stringify(options.password) + ";document.querySelector('#sign-in button').click()");
+    await until(() => evaluate("document.querySelector('#login-error').textContent.includes('실패') && document.querySelector('#password').value === ''"));
+    await setTimeout(1100);
+    await evaluate("document.querySelector('#password').value=" + JSON.stringify(options.replacement) + ";document.querySelector('#sign-in button').click()");
+    await until(() => evaluate("!document.querySelector('#workspace').hidden && !document.querySelector('#security').hidden"));
+    await evaluate("document.querySelector('#security').click()");
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    if (!(await evaluate("document.documentElement.scrollWidth <= 390 && [...document.querySelectorAll('.topbar button:not([hidden])')].every(button=>button.getBoundingClientRect().right <= 390)"))) throw new Error("Password form or header actions overflow the mobile viewport.");
+    if (options.screenshot) {
+      const shot = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
+      await writeFile(options.screenshot,Buffer.from(shot.data,"base64"));
+    }
+    console.log(JSON.stringify({browser:"Chrome headless",passwordChangeFromUI:true,currentPasswordRequired:true,
+      confirmationRequired:true,fieldsCleared:true,oldPasswordRejected:true,newPasswordLogin:true,mobileWidth:390}));
+  } else if (options.copyRateMode) {
+    const jobActionRequests=[];
+    const copySourceRequests=[],fileListRequests=[];
+    await request('Network.enable');
+    ws.addEventListener('message',event=>{
+      const message=JSON.parse(event.data);
+      if(message.method!=='Network.requestWillBeSent') return;
+      const outbound=message.params.request;
+      const location=new URL(outbound.url);
+      if(location.origin!==origin.origin) return;
+      if(location.pathname==='/api/files') {
+        const entry=Object.entries(outbound.headers).find(([name])=>name.toLowerCase()==='x-ntm-source-identity');
+        fileListRequests.push(entry?.[1]);
+      }
+      if(location.pathname==='/api/jobs' && outbound.method==='POST') copySourceRequests.push(JSON.parse(outbound.postData).expected_source_identity);
+      if(location.pathname!=='/api/jobs/action' || outbound.method!=='POST') return;
+      const header=Object.entries(outbound.headers).find(([name])=>name.toLowerCase()==='x-ntm-target-identity');
+      jobActionRequests.push({node:location.searchParams.get('node'),identity:header?.[1]});
+    });
+    const awaited = async expression => {
+      const result=await request("Runtime.evaluate",{expression,returnByValue:true,awaitPromise:true});
+      if(result.exceptionDetails) throw new Error("Copy rate browser operation failed: "+JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    const jobs=()=>awaited("api('/api/jobs?node=demo-b')");
+    await awaited("listFiles(source)");
+    const listedSourceIdentity=await evaluate("source.identity");
+    if(!options.jobTargetAllView) await evaluate("document.querySelector('#jobs-node').value='demo-b';document.querySelector('#jobs-node').dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("!jobsLoading"));
+    if(options.jobTargetAllView && !await evaluate("document.querySelector('#jobs-node').value==='' && document.querySelector('#jobs-pause').disabled && document.querySelector('#jobs-resume').disabled")) throw new Error('Combined view bulk controls were enabled.');
+    const listedIdentity=await awaited("api('/api/uploads/target?node=demo-b').then(reply=>reply.receiver_identity)");
+    let item;
+    let recoveredLostReply = false, restartRequestVerified = false, replayRequest = null;
+    const started=performance.now();
+    if(options.copyRateStage==='pause') {
+      if (options.requestRecovery) await evaluate(`(()=>{
+        const original=globalThis.fetch.bind(globalThis);
+        globalThis.syntheticCopyCalls=[];
+        globalThis.fetch=async(route,opts)=>{
+          const copy=opts?.method==='POST' && new URL(route,location.href).pathname==='/api/jobs';
+          if(copy) syntheticCopyCalls.push({body:JSON.parse(opts.body),identity:opts.headers['X-NTM-Target-Identity']});
+          const response=await original(route,opts);
+          if(copy && syntheticCopyCalls.length===1 && response.ok) {
+            await response.arrayBuffer();
+            throw new TypeError('Synthetic reply loss after server accepted the copy');
+          }
+          return response;
+        };
+      })()`);
+      await evaluate("document.querySelector('#copy-rate').value='1048576';document.querySelector('#copy-rate').dispatchEvent(new Event('change'));[...document.querySelectorAll('#source .row')].find(row=>row.title==='rate-file.bin').click();document.querySelector('#copy').click()");
+      if (options.requestRecovery) {
+        await until(()=>evaluate("!copyPending && copyRecovery && !document.querySelector('#copy-recovery').hidden"));
+        if (!await evaluate("syntheticCopyCalls.length===1 && document.querySelector('#copy').disabled && !document.querySelector('#copy-retry').disabled")) throw new Error('Unconfirmed registration was retried automatically or allowed a new copy.');
+        replayRequest=await evaluate("({body:copyRecovery.body,identity:copyRecovery.identity})");
+        await request('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+        await evaluate("document.querySelector('#copy-recovery').scrollIntoView({block:'center'})");
+        if(!await evaluate("document.documentElement.scrollWidth<=390")) throw new Error('Copy recovery panel overflows the mobile viewport.');
+        if(options.recoveryScreenshot){const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(options.recoveryScreenshot,Buffer.from(shot.data,'base64'));}
+        await request('Emulation.clearDeviceMetricsOverride');
+      }
+      item=await until(async()=> (await jobs()).find(job=>job.spec.name==='rate-file.bin' && job.state==='running' && job.bytes>=1048576));
+      await awaited("refreshJobs()");
+      if (options.transferEstimates && !await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('.transfer-estimate')?.textContent.includes('남은 데이터 전송 약')")) throw new Error('Running copy has no payload time estimate.');
+      if (options.runningScreenshot) {
+        await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').scrollIntoView({block:'center'})");
+        const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+        await writeFile(options.runningScreenshot,Buffer.from(shot.data,'base64'));
+      }
+      await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('button').click()");
+      item=await until(async()=> (await jobs()).find(job=>job.spec.name==='rate-file.bin' && job.state==='paused'));
+      if(item.bytes<=0 || item.bytes>=item.source_meta.size) throw new Error('Copy was not paused inside the file.');
+      await awaited("refreshJobs()");
+      if (options.transferEstimates && !await evaluate("![...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('.transfer-estimate')")) throw new Error('Paused copy retained a misleading time estimate.');
+      if (options.requestRecovery) {
+        const offset=item.bytes, id=item.spec.id;
+        await evaluate("document.querySelector('#copy-retry').click()");
+        await until(()=>evaluate("!copyPending && copyRecovery===null && document.querySelector('#copy-recovery').hidden"));
+        const found=await jobs();
+        if(found.length!==1 || found[0].spec.id!==id || found[0].state!=='paused' || found[0].bytes!==offset) throw new Error('Confirmation duplicated or resumed a paused copy.');
+        if(!await evaluate("syntheticCopyCalls.length===2 && JSON.stringify(syntheticCopyCalls[0])===JSON.stringify(syntheticCopyCalls[1])")) throw new Error('Manual confirmation changed the original request.');
+        recoveredLostReply=true;
+      }
+    } else {
+      item=(await jobs()).find(job=>job.spec.name==='rate-file.bin');
+      if(item?.state!=='paused' || item.spec.max_bytes_per_second!==1048576) throw new Error('Saved copy rate was not restored.');
+      if (options.requestRecovery) {
+        const saved=options.replayRequest;
+        const again=await awaited("api('/api/jobs',"+JSON.stringify(saved.body)+",undefined,{'X-NTM-Target-Identity':"+JSON.stringify(saved.identity)+"})");
+        const found=await jobs();
+        if(found.length!==1 || again.spec.id!==item.spec.id || again.state!=='paused' || again.bytes!==item.bytes) throw new Error('Restarted nodes lost copy-request deduplication.');
+        restartRequestVerified=true;
+      }
+      if(await evaluate("document.querySelector('#copy-rate').value!=='0'")) throw new Error('New-copy default unexpectedly inherited an old job.');
+      await awaited("refreshJobs()");
+      await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('button').click()");
+      item=await until(async()=> (await jobs()).find(job=>job.spec.name==='rate-file.bin' && job.state==='complete'));
+      await awaited("refreshJobs()");
+      await until(()=>evaluate("document.querySelector('#jobs').textContent.includes('설정 속도') && document.querySelector('#jobs').textContent.includes('SHA-256')"));
+      if (options.transferEstimates && !await evaluate("![...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('.transfer-estimate')")) throw new Error('Verified copy retained a running time estimate.');
+      if (options.receiptProofs) {
+        if (item.received_sha256!==item.source_meta.sha256) throw Error('Independent receiver checksum missing');
+        const locate="[...document.querySelectorAll('#jobs li')].find(r=>r.dataset.job==="+JSON.stringify(item.spec.id)+")";
+        if (!await evaluate("(()=>{const row="+locate+";return !!row?.querySelector('.verification-match') && row.querySelector('.received-checksum')?.textContent.includes("+JSON.stringify(item.received_sha256)+") && row.querySelector('.source-checksum')?.textContent.includes("+JSON.stringify(item.source_meta.sha256)+");})()")) throw Error('Actual copy checksum pair not rendered');
+        // DOM-only fixtures; actual API records and files are unchanged.
+        for (const legacy of [true,false]) {
+          const change=legacy?"delete job.received_sha256":"job.received_sha256='0'.repeat(64)";
+          const assertion=legacy?"!!row.querySelector('.legacy-verification') && !row.querySelector('.verification-match') && !row.querySelector('.received-checksum')":"!!row.querySelector('.error') && !row.querySelector('.verification-match')";
+          if (!await evaluate("(()=>{const original=jobsSnapshot;try{jobsSnapshot=structuredClone(original);for(const result of jobsSnapshot.results)if(result.status==='fulfilled')for(const job of result.value.jobs)if(job.spec.id==="+JSON.stringify(item.spec.id)+"){"+change+";}renderJobs();const row="+locate+";return "+assertion+";}finally{jobsSnapshot=original;renderJobs();}})()")) throw Error('Legacy or mismatched checksum fixture falsely labelled verified');
+        }
+        await evaluate("(()=>{const row="+locate+";row.querySelector('.job-proof').open=true;row.scrollIntoView({block:'center'});})()");
+        if(options.receiptScreenshot){const captured=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(options.receiptScreenshot,Buffer.from(captured.data,'base64'));}
+      }
+      const count=(await jobs()).length;
+      await evaluate("document.querySelector('#select-visible').click();document.querySelector('#copy').click()");
+      await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
+      await evaluate("document.querySelector('#copy-rate').value='5242880';document.querySelector('#copy-rate').dispatchEvent(new Event('change'))");
+      if(!await evaluate("document.querySelector('#copy-confirmation').hidden") || (await jobs()).length!==count) throw new Error('Changing rate did not invalidate the old batch confirmation.');
+      await request('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:false});
+      if(!await evaluate("document.documentElement.scrollWidth<=innerWidth")) throw new Error('Copy rate UI overflowed on mobile.');
+      if(options.screenshot) {
+        const captured=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+        await writeFile(options.screenshot,Buffer.from(captured.data,'base64'));
+      }
+    }
+    if(jobActionRequests.length!==1 || jobActionRequests[0].node!=='demo-b' || jobActionRequests[0].identity!==listedIdentity) throw new Error('Individual action did not pin its displayed receiver exactly once.');
+    if(!fileListRequests.includes(listedSourceIdentity) || item.spec.expected_source_identity!==listedSourceIdentity ||
+       options.copyRateStage==='pause' && (copySourceRequests.length!==(options.requestRecovery?2:1) || !copySourceRequests.every(pin=>pin===listedSourceIdentity))) throw new Error('Copy did not preserve the identity of its displayed source.');
+    console.log(JSON.stringify({browser:'Chrome headless',stage:options.copyRateStage,id:item.spec.id,rate:item.spec.max_bytes_per_second,
+      bytes:item.bytes,resumed_at:item.resumed_at,state:item.state,elapsed_seconds:(performance.now()-started)/1000,
+      sha256:item.source_meta.sha256,received_sha256:item.received_sha256,receiptProofs:!!options.receiptProofs,mobileWidth:options.copyRateStage==='resume'?390:null,
+      jobActionPinned:true,jobActionRequests:jobActionRequests.length,allJobsView:Boolean(options.jobTargetAllView),
+      listedSourcePinned:true,expectedSourceIdentity:item.spec.expected_source_identity,
+      rateChangeInvalidatesBatchPreview:options.copyRateStage==='resume',
+      payloadEstimateDisplayed:Boolean(options.transferEstimates && options.copyRateStage==='pause'),inactiveEstimateAbsent:options.transferEstimates ? true : null,
+      lostReplyRecoveredWithoutDuplicate:recoveredLostReply,sameRequestAfterRestartVerified:restartRequestVerified,replay_request:replayRequest}));
+  } else if (options.jobBatchMode) {
+    let filterEvidence = null;
+    const awaited = async expression => {
+      const result = await request("Runtime.evaluate", {expression,returnByValue:true,awaitPromise:true});
+      if (result.exceptionDetails) throw new Error("Bulk job browser operation failed: " + JSON.stringify(result.exceptionDetails));
+      return result.result.value;
+    };
+    await until(() => evaluate("!jobsLoading"));
+    if (!(await evaluate("document.querySelector('#jobs-pause').disabled && document.querySelector('#jobs-resume').disabled"))) throw new Error("Combined view allowed bulk mutation.");
+    await evaluate("document.querySelector('#jobs-node').value='demo-b';document.querySelector('#jobs-node').dispatchEvent(new Event('change'))");
+    await until(() => evaluate("!jobsLoading && displayedJobsIdentity.length === 64"));
+    let ids;
+    if (options.jobBatchStage === "pause") {
+      ids = await awaited(`(async()=>{
+        const identity=(await api('/api/uploads/target?node=demo-b')).receiver_identity;
+        const ids=[];
+        for(const name of ['bulk-a.bin','bulk-b.bin','bulk-c.bin']) {
+          const job=await api('/api/jobs',{source:{node:'demo-a',share:'fixtures',path:name},target_node:'demo-b',target_share:'received'},undefined,{'X-NTM-Target-Identity':identity});
+          ids.push(job.spec.id);
+        }
+        return ids;
+      })()`);
+      await until(async () => {
+        const jobs=await awaited("api('/api/jobs?node=demo-b')");
+        return jobs.some(job=>job.state==='running' && job.bytes>=2097152 && job.bytes<job.source_meta.size) && jobs.some(job=>job.state==='queued');
+      });
+      await awaited("refreshJobs()");
+      await until(() => evaluate("!document.querySelector('#jobs-pause').disabled"));
+      await evaluate("document.querySelector('#jobs-pause').click()");
+      await until(async () => {
+        const states=await awaited("api('/api/jobs?node=demo-b').then(jobs=>jobs.map(job=>job.state))");
+        return states.length===3 && states.every(state=>['paused','complete'].includes(state)) && states.includes('paused');
+      });
+      await until(() => evaluate("!jobsPending && document.querySelector('#jobs-message').textContent.includes('상태 변경')"));
+    } else {
+      ids = await awaited("api('/api/jobs?node=demo-b').then(jobs=>jobs.map(job=>job.spec.id))");
+      if (options.jobFilters) {
+        const commands=[];
+        await request('Network.enable');
+        ws.addEventListener('message',event=>{
+          const message=JSON.parse(event.data);
+          if(message.method!=='Network.requestWillBeSent') return;
+          const call=message.params.request;
+          if(call.method==='POST' && new URL(call.url).pathname.startsWith('/api/jobs/')) commands.push({path:new URL(call.url).pathname,body:JSON.parse(call.postData),pin:call.headers['X-NTM-Target-Identity']});
+        });
+        const before = await awaited("api('/api/jobs?node=demo-b')");
+        const chosen=before.find(job=>job.spec.name==='bulk-b.bin');
+        if(chosen?.state!=='paused') throw new Error('Filtered resume requires a paused synthetic job.');
+        const hidden=before.filter(job=>job.spec.id!==chosen.spec.id).map(job=>[job.spec.id,job.state,job.bytes]);
+        await evaluate("window.staleJobButton=document.querySelector('#jobs li button');document.querySelector('#jobs-filter').value='no-matching-synthetic-job';document.querySelector('#jobs-filter').dispatchEvent(new Event('input'));window.staleJobButton?.click()");
+        if(!await evaluate("displayedJobs.length===0 && document.querySelector('#jobs li.empty').textContent.includes('조건에 맞는') && document.querySelector('#jobs-pause').disabled && document.querySelector('#jobs-resume').disabled")) throw new Error('Empty filter allowed a bulk action.');
+        await evaluate("document.querySelector('#jobs-filter').value='BULK-B';document.querySelector('#jobs-filter').dispatchEvent(new Event('input'));document.querySelector('#jobs-state').value='failed';document.querySelector('#jobs-state').dispatchEvent(new Event('change'))");
+        if(!await evaluate("displayedJobs.length===0 && document.querySelector('#jobs-resume').disabled")) throw new Error('Status filter did not hide paused jobs.');
+        await evaluate("document.querySelector('#jobs-state').value='paused';document.querySelector('#jobs-state').dispatchEvent(new Event('change'))");
+        await until(()=>evaluate("!jobsLoading && displayedJobs.length===1 && displayedJobs[0].spec.name==='bulk-b.bin' && !document.querySelector('#jobs-resume').disabled && document.querySelector('#jobs-count').textContent.includes('3개 중 1개')"));
+        if(commands.length) throw new Error('Filtering or a detached row issued a command.');
+        if(!await evaluate("document.querySelector('#jobs-resume').click();['jobs-node','jobs-state','jobs-filter'].every(id=>document.getElementById(id).disabled)")) throw new Error('Filters remained editable during a pending batch.');
+        await until(async()=>{
+          const jobs=await awaited("api('/api/jobs?node=demo-b')");
+          return jobs.find(job=>job.spec.id===chosen.spec.id)?.state==='complete';
+        },40000);
+        await until(()=>evaluate('!jobsPending && !jobsLoading'));
+        const after=await awaited("api('/api/jobs?node=demo-b')");
+        for(const [id,state,bytes] of hidden) {
+          const job=after.find(job=>job.spec.id===id);
+          if(job?.state!==state || job.bytes!==bytes) throw new Error('A hidden job changed during filtered resume.');
+        }
+        if(commands.length!==1 || commands[0].path!=='/api/jobs/batch' || commands[0].body.action!=='resume' || JSON.stringify(commands[0].body.ids)!==JSON.stringify([chosen.spec.id]) || !/^[a-f0-9]{64}$/.test(commands[0].pin)) throw new Error('Filtered resume command did not contain exactly the displayed pinned job.');
+        await awaited('refreshJobs()');
+        await evaluate("document.querySelector('#jobs-state').value='complete';document.querySelector('#jobs-state').dispatchEvent(new Event('change'))");
+        if(!await evaluate("displayedJobs.length===1 && document.querySelector('#jobs').textContent.includes('SHA-256') && document.querySelector('#jobs-resume').disabled")) throw new Error('Completed filter did not retain verified result.');
+        filterEvidence={nameAndStatus:true,noMatchesSafe:true,detachedRowCommandCount:0,filteredResumeIDs:commands[0].body.ids,hiddenJobStatesAndOffsetsPreserved:true,pinnedRequest:true};
+        await evaluate("document.querySelector('#jobs-filter').value='';document.querySelector('#jobs-filter').dispatchEvent(new Event('input'));document.querySelector('#jobs-state').value='paused';document.querySelector('#jobs-state').dispatchEvent(new Event('change'))");
+      }
+      await until(() => evaluate("!document.querySelector('#jobs-resume').disabled"));
+      await evaluate("document.querySelector('#jobs-resume').click()");
+      await until(async () => {
+        const states=await awaited("api('/api/jobs?node=demo-b').then(jobs=>jobs.map(job=>job.state))");
+        return states.length===3 && states.every(state=>state==='complete');
+      },40000);
+      await awaited("refreshJobs()");
+      if(options.jobFilters) await evaluate("document.querySelector('#jobs-state').value='';document.querySelector('#jobs-state').dispatchEvent(new Event('change'))");
+      if (!(await evaluate("document.querySelector('#jobs-pause').disabled && document.querySelector('#jobs-resume').disabled && [...document.querySelectorAll('#jobs li')].every(row=>row.textContent.includes('검증 완료') && row.textContent.includes('SHA-256'))"))) throw new Error("Completed rows remained eligible for bulk commands.");
+      await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      await evaluate("document.querySelector('.job-controls').scrollIntoView()");
+      if (!(await evaluate("document.documentElement.scrollWidth <= 390"))) throw new Error("Bulk job controls overflow mobile viewport.");
+      if (options.screenshot) {
+        const shot=await request("Page.captureScreenshot",{format:'png',captureBeyondViewport:false});
+        await writeFile(options.screenshot,Buffer.from(shot.data,'base64'));
+      }
+    }
+    console.log(JSON.stringify({browser:"Chrome headless",stage:options.jobBatchStage,ids,serverFilter:true,
+      combinedViewActionsDisabled:true,displayedCopiesOnly:true,filterEvidence,mobileWidth:options.jobBatchStage==='resume'?390:null}));
+  } else if (options.batchMode) {
+    const jobRequests = [];
+    ws.addEventListener("message",event=>{
+      const message=JSON.parse(event.data);
+      if (message.method!=="Network.requestWillBeSent") return;
+      const call=message.params.request;
+      if (call.method==="POST" && new URL(call.url).pathname==="/api/jobs") {
+        const pin=Object.entries(call.headers).find(([key])=>key.toLowerCase()==="x-ntm-target-identity")?.[1];
+        jobRequests.push({path:JSON.parse(call.postData).source.path,pinned:/^[a-f0-9]{64}$/.test(pin || "")});
+      }
+    });
+    await request("Network.enable");
+    const jobs=async()=>{
+      const result=await request("Runtime.evaluate",{expression:"fetch('/api/jobs?node=demo-b').then(response=>response.json())",returnByValue:true,awaitPromise:true});
+      if (result.exceptionDetails) throw new Error("Job query failed.");
+      return result.result.value;
+    };
+    const check=async(expression,message)=>{if (!(await evaluate(expression))) throw new Error(message);};
+    const open=async name=>{
+      await until(()=>evaluate("[...document.querySelectorAll('#source .row')].some(row=>row.title==="+JSON.stringify(name)+")"));
+      await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==="+JSON.stringify(name)+").click()");
+    };
+    const root=async()=>{
+      await evaluate("document.querySelector('#source .share').dispatchEvent(new Event('change'))");
+      await until(()=>evaluate("document.querySelector('#source .path').textContent==='/' && [...document.querySelectorAll('#source .row')].some(row=>row.title==='batch-fixtures')"));
+    };
+    const checkbox=async path=>evaluate("[...document.querySelectorAll('#source li[data-path]')].find(row=>row.dataset.path==="+JSON.stringify(path)+").querySelector('.select-file').click()");
+    await open("batch-fixtures");
+    await until(()=>evaluate("document.querySelectorAll('#source .row').length===4"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='a-large.bin').click()");
+    await check("document.querySelectorAll('#source .select-file:checked').length===1 && !document.querySelector('#download').disabled","Single file selection regressed.");
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='b-small.txt').dispatchEvent(new MouseEvent('click',{ctrlKey:true,bubbles:true}))");
+    await check("document.querySelectorAll('#source .select-file:checked').length===2 && document.querySelector('#download').disabled","Ctrl multi-selection failed.");
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='d-last.txt').dispatchEvent(new MouseEvent('click',{shiftKey:true,bubbles:true}))");
+    await checkbox("batch-fixtures/c-tree");
+    await check("document.querySelectorAll('#source .select-file:checked').length===4 && document.querySelector('#source .path').textContent==='/batch-fixtures'","Folder/range selection navigated or lost entries.");
+    await evaluate("document.querySelector('#source .file-filter').value='a-large';document.querySelector('#source .file-filter').dispatchEvent(new Event('input'))");
+    await check("document.querySelectorAll('#source .select-file:checked').length===0 && document.querySelector('#copy').disabled","Hidden selection survived filtering.");
+    await evaluate("document.querySelector('#source .file-filter').value='';document.querySelector('#source .file-filter').dispatchEvent(new Event('input'));document.querySelector('#select-visible').click();document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
+    await check("document.querySelectorAll('#copy-preview li').length===4 && document.querySelector('#copy-destination').textContent.includes('demo-b / received')","Batch destination preview was incomplete.");
+    await evaluate("document.querySelector('#copy-cancel').click()");
+    if (jobRequests.length || (await jobs()).length) throw new Error("Cancelling the preview submitted jobs.");
+    await evaluate("document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
+    await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive').click()");
+    await until(()=>evaluate("document.querySelector('#copy-confirmation').hidden && document.querySelector('#target .path').textContent==='/archive'"));
+    await evaluate("document.querySelector('#target .up').click()");
+    await until(()=>evaluate("document.querySelector('#target .path').textContent==='/' && !document.querySelector('#copy').disabled"));
+    await evaluate("document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await check("document.documentElement.scrollWidth<=390","Batch preview overflowed the mobile viewport.");
+    if (options.screenshot) {
+      const layout=await request("Page.getLayoutMetrics");
+      const shot=await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:390,height:Math.min(layout.cssContentSize.height,2000),scale:1}});
+      await writeFile(options.screenshot,Buffer.from(shot.data,"base64"));
+    }
+    await evaluate("document.querySelector('#copy-confirm').click()");
+    await until(()=>evaluate("document.querySelector('#notice').textContent.includes('4개 복사 작업')"));
+    let sawQueued=false,maxRunning=0;
+    await until(async()=>{
+      const rows=await jobs();
+      sawQueued ||= rows.some(row=>row.state==="queued");
+      maxRunning=Math.max(maxRunning,rows.filter(row=>row.state==="running").length);
+      if (rows.some(row=>row.state==="failed")) throw new Error("Bulk copy failed.");
+      return rows.length===4 && rows.every(row=>row.state==="complete");
+    });
+    if (jobRequests.length!==4 || maxRunning>1) throw new Error("Unexpected batch submissions or concurrency.");
+    const bulkPaths=jobRequests.map(row=>row.path);
+    await root();await open("collision-fixtures");
+    await until(()=>evaluate("document.querySelectorAll('#source .row').length===3"));
+    await evaluate("document.querySelector('#select-visible').click();document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
+    await evaluate("document.querySelector('#copy-confirm').click()");
+    await until(()=>evaluate("document.querySelector('#notice').textContent.includes('등록 확인 1 / 3개') && document.querySelector('#notice').textContent.includes('이후 항목은 등록하지 않았고')"));
+    await check("document.querySelectorAll('#source .select-file:checked').length===0 && document.querySelector('#copy').disabled","Partial batch failure retained an automatic repeat selection.");
+    if (jobRequests.length!==6 || jobRequests.at(-1).path!=="collision-fixtures/b-existing.txt") throw new Error("Batch continued after a conflict.");
+    await until(async()=>(await jobs()).filter(row=>row.state==="complete").length===5);
+    await root();await open("duplicates");
+    await until(()=>evaluate("document.querySelectorAll('#source .row').length===2"));
+    await evaluate("document.querySelector('#source .search-open').click();document.querySelector('#source .search-query').value='same.bin';document.querySelector('#source .search-form').requestSubmit()");
+    await until(()=>evaluate("document.querySelector('#source .list-status').textContent.startsWith('검색 결과 2 / 2개')"));
+    await evaluate("document.querySelector('#select-visible').click();document.querySelector('#copy').click()");
+    await until(()=>evaluate("document.querySelector('#notice').textContent.includes('같은 저장 이름')"));
+    if (jobRequests.length!==6) throw new Error("Duplicate destination names were submitted.");
+    await root();await open("selection-limit");
+    await until(()=>evaluate("document.querySelectorAll('#source .row').length===101"));
+    await check("document.querySelector('#select-visible').disabled","Unbounded select-all was offered.");
+    await evaluate("[...document.querySelectorAll('#source .select-file')].slice(0,100).forEach(input=>input.click())");
+    await evaluate("document.querySelectorAll('#source .select-file')[100].click()");
+    await check("document.querySelectorAll('#source .select-file:checked').length===100 && document.querySelector('#notice').textContent.includes('최대 100개')","Selection cap was not enforced.");
+    await request("Network.emulateNetworkConditions",{offline:false,latency:1500,downloadThroughput:-1,uploadThroughput:-1});
+    await evaluate("document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-stop').hidden"));
+    await evaluate("document.querySelector('#copy-stop').click()");
+    await until(()=>evaluate("document.querySelector('#copy-stop').hidden && document.querySelector('#notice').textContent.includes('등록 준비를 중단')"));
+    await request("Network.emulateNetworkConditions",{offline:false,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+    if (jobRequests.length!==6 || !jobRequests.every(row=>row.pinned)) throw new Error("Unpinned or cancelled requests were submitted.");
+    await evaluate("document.querySelector('#logout').click()");
+    await until(()=>evaluate("!document.querySelector('#login').hidden && document.querySelectorAll('#source li[data-path]').length===0 && document.querySelector('#jobs').children.length===0"));
+    console.log(JSON.stringify({browser:"Chrome headless",bulk_paths:bulkPaths,multiSelect:true,ctrlShiftSelection:true,
+      previewCancelNoWrites:true,targetChangeInvalidatesPreview:true,collisionStopsLaterSubmissions:true,duplicateNamesBlocked:true,
+      maximumSelection:100,registrationAbort:true,allJobTargetsPinned:true,sawQueued,maxRunningObserved:maxRunning,mobileWidth:390}));
+  } else if (options.explorerMode) {
+    const titles = () => evaluate("Array.from(document.querySelectorAll('#source .row')).map(button=>button.title)");
+    const setFilter = async (panel, value) => evaluate("document.querySelector('#" + panel + " .file-filter').value = " + JSON.stringify(value) + ";document.querySelector('#" + panel + " .file-filter').dispatchEvent(new Event('input'))");
+    const sort = async value => evaluate("document.querySelector('#source .file-sort').value = " + JSON.stringify(value) + ";document.querySelector('#source .file-sort').dispatchEvent(new Event('change'))");
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button=>button.title==='browse-fixtures').click()");
+    await until(() => evaluate("document.querySelector('#source .list-status').textContent === '현재 폴더 4 / 4개'"));
+    const same = (actual, expected) => { if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Incorrect folder ordering: " + JSON.stringify(actual)); };
+    same(await titles(), ["z-folder", "자료 & file.txt", "a2.txt", "a10.txt"]);
+    await sort("size"); same(await titles(), ["z-folder", "a10.txt", "자료 & file.txt", "a2.txt"]);
+    await sort("modified"); same(await titles(), ["z-folder", "a2.txt", "자료 & file.txt", "a10.txt"]);
+    await sort("name-desc"); same(await titles(), ["z-folder", "a10.txt", "a2.txt", "자료 & file.txt"]);
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button=>button.title==='a2.txt').click()");
+    if (!(await evaluate("!document.querySelector('#copy').disabled"))) throw new Error("Selection was unavailable.");
+    await setFilter("source", "A10"); same(await titles(), ["a10.txt"]);
+    if (!(await evaluate("document.querySelector('#copy').disabled && document.querySelector('#download').disabled && document.querySelector('#file-details').textContent === '' && document.querySelector('#source .list-status').textContent === '현재 폴더 1 / 4개'"))) throw new Error("Hidden selection was retained.");
+    await setFilter("target", "unmatched-target");
+    same(await titles(), ["a10.txt"]);
+    await setFilter("source", "없는 이름");
+    if (!(await evaluate("document.querySelector('#source .files').textContent.includes('일치하는 항목이 없습니다')"))) throw new Error("Empty filter result missing.");
+    await setFilter("source", "A10");
+    await evaluate("document.querySelector('#source .reload-files').click()");
+    await until(() => evaluate("document.querySelector('#source .list-status').textContent === '현재 폴더 1 / 4개'"));
+    await setFilter("target", "");
+    await evaluate("document.querySelector('#source .row').click();document.querySelector('#copy').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row=>row.textContent.includes('a10.txt') && row.textContent.includes('검증 완료') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
+    await evaluate("document.querySelector('#target .reload-files').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#target .row')).some(button=>button.title==='a10.txt')"));
+    await setFilter("source", "");
+    await evaluate("document.querySelector('#source .up').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#source .row')).some(button=>button.title==='limited-list')"));
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button=>button.title==='limited-list').click()");
+    await until(() => evaluate("document.querySelector('#source .list-status').textContent.includes('처음 2,000개 안에서만')"));
+    await setFilter("source", "item-000");
+    if (!(await evaluate("document.querySelector('#source .list-status').textContent.startsWith('현재 폴더 10 / 2,000개')"))) throw new Error("Truncated filter scope was misleading.");
+    await setFilter("source", "");
+    await evaluate("document.querySelector('#source .up').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#source .row')).some(button=>button.title==='browse-fixtures')"));
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button=>button.title==='browse-fixtures').click()");
+    await until(() => evaluate("document.querySelector('#source .list-status').textContent === '현재 폴더 4 / 4개'"));
+    const search = async (panel, query) => {
+      await evaluate("document.querySelector('#" + panel + " .search-open').click();document.querySelector('#" + panel + " .search-query').value=" + JSON.stringify(query) + ";document.querySelector('#" + panel + " .search-form').requestSubmit()");
+      await until(() => evaluate("document.querySelector('#" + panel + " .list-status').textContent.startsWith('검색 결과')"));
+    };
+    await search("source", "자료");
+    const searchedPath = "browse-fixtures/z-folder/nested/" + options.searchName;
+    same((await titles()).map(title=>title.normalize("NFC")).sort(),["browse-fixtures/자료 & file.txt",searchedPath.normalize("NFC")].sort());
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button=>button.title===" + JSON.stringify(searchedPath) + ").click();document.querySelector('#copy').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row=>row.textContent.includes(" + JSON.stringify(options.searchName) + ") && row.textContent.includes('검증 완료') && row.textContent.includes('원본 수정 시각 보존'))"));
+    await search("target", "Needle");
+    if (!(await evaluate("document.querySelector('#target .row').title === " + JSON.stringify(options.searchName)))) throw new Error("Remote search did not locate copied file.");
+    if (!(await evaluate("document.querySelector('#source .list-status').textContent.startsWith('검색 결과 2 / 2개')"))) throw new Error("Searches in the two panes interfered.");
+    await search("source", "cap-match");
+    if (!(await evaluate("document.querySelector('#source .list-status').textContent.startsWith('검색 결과 200 / 200개') && document.querySelector('#source .list-status').textContent.includes('일부 범위만 검색: 결과 수')"))) throw new Error("Search match limit was hidden.");
+    await search("source", "자료");
+    await request("Emulation.setDeviceMetricsOverride", {width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
+    if (options.screenshot) {
+      const layout = await request("Page.getLayoutMetrics");
+      const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,2000),scale:1}});
+      await writeFile(options.screenshot, Buffer.from(captured.data,"base64"));
+    }
+    console.log(JSON.stringify({browser:"Chrome headless",nameFilter:true,naturalNameSort:true,sizeAndDateSort:true,directoriesFirst:true,hiddenSelectionCleared:true,independentPanes:true,filterRetainedOnRefresh:true,truncatedScopeVisible:true,filteredCopySHA256:true,recursiveSearch:true,canonicalUnicodeNames:true,searchResultCopy:true,remoteSearch:true,searchLimitVisible:true,mobileWidth:390,mobileOverflow:false}));
+  } else if (options.uploadMode) {
+    await evaluate("document.querySelector('#pc-upload').open=true");
+    await request("Network.enable");
+    await request("Network.emulateNetworkConditions",{offline:false,latency:20,downloadThroughput:8388608,uploadThroughput:8388608});
+    const document = await request("DOM.getDocument");
+    const input = await request("DOM.querySelector",{nodeId:document.root.nodeId,selector:"#upload-file"});
+    await request("DOM.setFileInputFiles",{nodeId:input.nodeId,files:[options.uploadFile]});
+    if (!(await evaluate("document.querySelector('#upload-file').files[0].lastModified === " + options.uploadModifiedMs))) throw new Error("Browser source modification time was not the expected value.");
+    await until(() => evaluate("!document.querySelector('#upload-start').disabled && document.querySelector('#upload-name').value === " + JSON.stringify(options.uploadName)));
+    if (!(await evaluate("document.querySelector('#upload-name-label').hidden && !document.querySelector('#upload-rename').checked && !document.querySelector('#upload-name').required"))) throw new Error("Upload unexpectedly required entering a filename.");
+    await evaluate("document.querySelector('#upload-rename').click()");
+    if (!(await evaluate("!document.querySelector('#upload-name-label').hidden"))) throw new Error("Optional rename was unavailable.");
+    await evaluate("document.querySelector('#upload-name').value='unsubmitted-rename.txt';document.querySelector('#upload-rename').click()");
+    if (!(await evaluate("document.querySelector('#upload-name-label').hidden && document.querySelector('#upload-name').value==="+JSON.stringify(options.uploadName)))) throw new Error("Original file name was not restored.");
+    await evaluate("document.querySelector('#upload-form').requestSubmit()");
+    if (!(await evaluate("document.querySelector('#target').inert && !document.querySelector('#upload-stop').disabled"))) throw new Error("Upload destination was not held stable.");
+    try { await until(() => evaluate("document.querySelector('#upload-status').textContent.startsWith('파일 보내는 중 ·')")); }
+    catch(error) { console.error(await evaluate("document.querySelector('#upload-status').textContent")); throw error; }
+    await evaluate("document.querySelector('#upload-stop').click()");
+    await until(() => evaluate("!document.querySelector('#upload-start').disabled && document.querySelector('#upload-status').textContent.includes('중단')"));
+    await until(async()=>{
+      const reply=await request('Runtime.evaluate',{expression:"api('/api/jobs?'+new URLSearchParams({node:target.node.value})).then(rows=>rows.some(job=>job.spec.upload && job.spec.name==="+JSON.stringify(options.uploadName)+" && job.state==='paused'))",awaitPromise:true,returnByValue:true});
+      return reply.result.value===true;
+    });
+    await evaluate("document.querySelector('#upload-form').requestSubmit()");
+    await until(() => evaluate("document.querySelector('#upload-status').textContent.startsWith('파일 저장 완료') && Array.from(document.querySelectorAll('#target .row')).some(button => button.title === " + JSON.stringify(options.uploadName) + ")"));
+    await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes(" + JSON.stringify(options.uploadName) + ") && row.textContent.includes('검증 완료') && row.textContent.includes('PC 수정 시각 보존') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
+    if (options.screenshot) {
+      const layout = await request("Page.getLayoutMetrics");
+      const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,1800),scale:1}});
+      await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
+    }
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    try { await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth")); }
+    catch(error) { console.error(await evaluate("JSON.stringify({width:innerWidth,scroll:document.documentElement.scrollWidth,overflow:Array.from(document.querySelectorAll('body *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,id:el.id,class:el.className,width:el.getBoundingClientRect().width,right:el.getBoundingClientRect().right}))})")); throw error; }
+    console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,mobileWidth:390,mobileOverflow:false}));
+  } else if (options.downloadMode) {
+    await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
+    if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
+    for (const node of ["demo-a","demo-b"]) {
+      await evaluate("document.querySelector('#source .node').value = " + JSON.stringify(node) + ";document.querySelector('#source .node').dispatchEvent(new Event('change'))");
+      const name = "hello-" + node + ".txt";
+      await until(() => evaluate("Array.from(document.querySelectorAll('#source .row')).some(button => button.title === " + JSON.stringify(name) + ")"));
+      await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === " + JSON.stringify(name) + ").click()");
+      if (!(await evaluate("!document.querySelector('#download').disabled && document.querySelector('#file-details').textContent.includes('수정')"))) throw new Error("File download or metadata was unavailable.");
+      await evaluate("document.querySelector('#download').click()");
+      await until(async () => (await readFile(join(options.downloadDirectory,name),"utf8").catch(() => null)) === options.downloadExpected[node]);
+    }
+    if (options.screenshot) {
+      const layout = await request("Page.getLayoutMetrics");
+      const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,1400),scale:1}});
+      await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
+    }
+    await evaluate("document.querySelector('#source button[aria-label=\"nested 폴더 복사 선택\"]').click()");
+    if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,mobileWidth:390,mobileOverflow:false}));
+  } else if (options.treeMode) {
+    await until(() => evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]')"));
+    await evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]').click()");
+    if (!(await evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy').textContent.includes('선택 폴더')"))) throw new Error("Folder selection did not enable copy.");
+    await evaluate("document.querySelector('#copy').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('gui-tree') && row.textContent.includes('파일별 SHA-256 검증 완료'))"));
+    await evaluate("document.querySelector('#refresh').click()");
+    await until(() => evaluate("Array.from(document.querySelectorAll('#target .row')).some(button => button.title === 'gui-tree')"));
+    if (options.screenshot) {
+      const layout = await request("Page.getLayoutMetrics");
+      const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,1600),scale:1}});
+      await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
+    }
+    console.log(JSON.stringify({browser:"Chrome headless",folderSelection:true,folderCopy:true,perFileSHA256Complete:true}));
+  } else if (options.discoveryMode) {
+    if (options.folderPages) {
+      const openLarge = async node => {
+        await evaluate("document.querySelector('#source .node').value="+JSON.stringify(node)+";document.querySelector('#source .node').dispatchEvent(new Event('change'))");
+        await until(()=>evaluate("source.entries!==null && [...document.querySelectorAll('#source .row')].some(button=>button.title==='많은 파일')"));
+        await evaluate("[...document.querySelectorAll('#source .row')].find(button=>button.title==='많은 파일').click()");
+        await until(()=>evaluate("source.entries?.length===500 && !document.querySelector('#source .more-files').hidden"));
+        await evaluate("document.querySelector('#source .row').click()");
+        for (const count of [1000,1500,2000,2107]) {
+          await evaluate("document.querySelector('#source .more-files').click()");
+          await until(()=>evaluate("source.entries?.length==="+count+" && !source.pageLoading"));
+          if (!(await evaluate("source.selected.size===1 && document.querySelectorAll('#source .select-file:checked').length===1"))) throw new Error('More listing lost the selected file.');
+        }
+        if (!(await evaluate("new Set(source.entries.map(entry=>entry.name)).size===2107 && document.querySelector('#source .more-files').hidden && source.truncated===false"))) throw new Error('Large folder lost or duplicated files.');
+      };
+      await openLarge('demo-a'); await openLarge('demo-b');
+      await evaluate("[...document.querySelectorAll('#source .row')].find(button=>button.title==='항목-02106.txt').click();document.querySelector('#copy').click()");
+      await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('항목-02106.txt') && row.textContent.includes('검증 완료'))"));
+      await evaluate("[...document.querySelectorAll('#target .row')].find(button=>button.title==='목록 변경 시험').click()");
+      await until(()=>evaluate("target.entries?.length===500 && target.cursor.length>0"));
+      await request('Runtime.evaluate',{expression:"api('/api/folders',{node:target.node.value,share:target.share.value,path:target.path,name:'새로 추가한 폴더'},undefined,{'X-NTM-Target-Identity':target.identity})",awaitPromise:true,returnByValue:true});
+      await evaluate("document.querySelector('#target .more-files').click()");
+      await until(()=>evaluate("target.entries===null && target.identity==='' && document.querySelector('#target .page-message').textContent.includes('폴더 내용이 바뀌었거나') && document.querySelector('#copy').disabled"));
+      await evaluate("document.querySelector('#target .reload-files').click()");
+      await until(()=>evaluate("target.entries?.length===500 && target.identity.length===64"));
+      await evaluate("document.querySelector('#target .share-shortcuts button[data-share=received]').click();document.querySelector('#source .node').value='demo-a';document.querySelector('#source .node').dispatchEvent(new Event('change'))");
+      await until(()=>evaluate("source.entries!==null && target.entries!==null && document.querySelector('#target .path').textContent==='/'"));
+      console.log(JSON.stringify({pagedBrowse:true,entriesPerFolder:2107,localAndMTLSPeer:true,noDuplicatesOrMissing:true,selectionPreservedAcrossPages:true,lastPageFileCopied:true,changedFolderRejectedAndCopyDisabled:true,refreshRecovered:true}));
+    }
+    if (!(await evaluate("shareLabel({id:'fixtures',name:'fixtures'})==='연습용 파일' && shareLabel({id:'received',name:'received'})==='받은 파일' && nodeLabel('nas-a-mvp')==='nas-a'"))) throw new Error("Technical default location names were exposed.");
+    if (!(await evaluate("document.querySelector('#workspace h1').textContent==='NAS 파일 탐색기' && !document.querySelector('#pc-upload').open && !document.querySelector('.copy-options').open && !document.querySelector('#source .file-options').open && document.querySelector('#target').contains(document.querySelector('#copy'))"))) throw new Error("Explorer-first default layout was missing.");
+    await until(()=>evaluate("document.querySelectorAll('#source .share-shortcuts button').length===2 && [...document.querySelectorAll('#source .row')].some(button=>button.title==='예제 폴더')"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(button=>button.title==='예제 폴더').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#source .row')].some(button=>button.title==='하위 폴더')"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(button=>button.title==='하위 폴더').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#source .row')].some(button=>button.title==='안내.txt')"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(button=>button.title==='안내.txt').click()");
+    if (!(await evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy-route').textContent.includes('선택한 1개') && document.querySelector('#source .folder-trail').textContent.includes('하위 폴더')"))) throw new Error("Click-only folder and file selection failed.");
+    await evaluate("document.querySelector('#target .share-shortcuts button[data-share=fixtures]').click()");
+    await until(()=>evaluate("target.entries!==null && document.querySelector('#copy').disabled && document.querySelector('#copy-route').textContent.includes('보기만')"));
+    await evaluate("document.querySelector('#target .share-shortcuts button[data-share=received]').click()");
+    await until(()=>evaluate("target.entries!==null && !document.querySelector('#copy').disabled"));
+    if (options.screenshot) {
+      const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await writeFile(options.screenshot+'.explorer.png',Buffer.from(shot.data,'base64'));
+      await request('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      if (!(await evaluate("document.documentElement.scrollWidth<=window.innerWidth"))) throw new Error('Explorer overflows mobile width.');
+      const mobile=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await writeFile(options.screenshot+'.mobile.png',Buffer.from(mobile.data,'base64'));
+      await request('Emulation.clearDeviceMetricsOverride');
+    }
+    await evaluate("[...document.querySelectorAll('#source .folder-trail button')].find(button=>button.textContent==='예제 폴더').click()");
+    await until(()=>evaluate("document.querySelector('#source .path').textContent==='/예제 폴더' && source.entries!==null"));
+    await evaluate("document.querySelector('#source .share-shortcuts button[data-share=fixtures]').click()");
+    await until(()=>evaluate("document.querySelector('#source .path').textContent==='/' && source.entries!==null"));
+    console.log(JSON.stringify({explorerFirst:true,clickOnlyFolderNavigation:true,clickableAncestors:true,shareFolderButtons:true,readonlyDestinationBlocked:true,namesNotRequired:true,technicalOptionsCollapsed:true}));
+    await evaluate("document.querySelector('#discovery').click()");
+    await until(() => evaluate("!document.querySelector('#discovery-form button').disabled"));
+    await evaluate("document.querySelector('#dsm-account').value = " + JSON.stringify(options.dsmCredentials.account) +
+      ";document.querySelector('#dsm-password').value = " + JSON.stringify(options.dsmCredentials.password) +
+      ";document.querySelector('#discovery-form').requestSubmit()");
+    await until(() => evaluate("document.querySelectorAll('#discovery-results li').length === " + Number(options.discoveryExpected) + " && document.querySelector('#discovery-message').textContent.includes('DSM 로그아웃 완료')"));
+    if (!(await evaluate("document.querySelector('#dsm-password').value === '' && document.querySelector('#dsm-otp').value === '' && document.querySelector('#source .share').options.length === 2"))) throw new Error("Discovery retained credentials or expanded file access.");
+    if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate]')?.textContent.includes('new-photos') && document.querySelector('#discovery-results [data-state=unmapped]')"))) throw new Error("Candidate and mount mapping results were missing.");
+    if (options.scopedDiscovery) {
+      if (!(await evaluate("document.querySelectorAll('#discovery-volumes li').length === 3 && [...document.querySelectorAll('#discovery-volumes li')].every(row=>row.textContent.includes('지정 공유'))"))) throw new Error("Scoped share mapping was not shown.");
+      await evaluate("[...document.querySelectorAll('#discovery-results li[data-state=configured]')].find(row=>row.querySelector('strong').textContent==='received').querySelector('button').click()");
+      await until(()=>evaluate("document.querySelector('#source .share').value==='received' && source.entries!==null && source.identity.length===64"));
+    }
+      if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate] .approve-share').disabled"))) throw new Error("Share confirmation gate missing.");
+      await evaluate("document.querySelector('#discovery-results [data-state=candidate] input[type=checkbox]').click();document.querySelector('#discovery-results [data-state=candidate] .approve-share').click()");
+      await until(() => evaluate("document.querySelector('#approved-shares li') && document.querySelector('#source .share').options.length === 3"));
+      if (!(await evaluate("document.querySelector('#discovery-results [data-state=configured] .approve-share')?.parentElement.textContent.includes('승인 완료')"))) throw new Error("Approved candidate status was stale.");
+      await evaluate("document.querySelector('#source .share').value = document.querySelector('#approved-shares li').dataset.share;document.querySelector('#source .share').dispatchEvent(new Event('change'))");
+      await until(() => evaluate("Array.from(document.querySelectorAll('#source .files button')).some(button => button.title === 'approved-source.bin')"));
+      await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button => button.title === 'approved-source.bin').click();document.querySelector('#copy').click()");
+      await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('approved-source.bin') && row.textContent.includes('검증 완료') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
+      if (!(await evaluate("(()=>{const row=[...document.querySelectorAll('#jobs li')].find(row=>row.textContent.includes('approved-source.bin'));const proof=row.querySelector('.job-proof');if(proof.open)return false;proof.open=true;renderJobs();return [...document.querySelectorAll('#jobs li')].find(row=>row.textContent.includes('approved-source.bin')).querySelector('.job-proof').open;})()"))) throw new Error("Verification details were not optional or closed during refresh.");
+    if (options.screenshot) {
+      const layout = await request("Page.getLayoutMetrics");
+      const captured = await request("Page.captureScreenshot", {format:"png",captureBeyondViewport:true,
+        clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,2200),scale:1}});
+      await writeFile(options.screenshot, Buffer.from(captured.data,"base64"));
+    }
+      await evaluate("document.querySelector('#approved-shares .remove-share').click();document.querySelector('#approved-shares .remove-share').click()");
+      await until(() => evaluate("document.querySelectorAll('#approved-shares li').length === 0 && document.querySelector('#source .share').options.length === 2"));
+      console.log(JSON.stringify({browser:"Chrome headless",discoveryFromUI:true,credentialsCleared:true,explicitApprovalRequired:true,approvedSourceCopied:true,removalFromUI:true,mountMappingVisible:true}));
+  } else if (options.pairIdentity) {
+    await evaluate("document.querySelector('#connections').click()");
+    await until(() => evaluate("document.querySelector('#local-identity').value.includes('demo-a')"));
+    const registerFromUI = async () => {
+    await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
+      ";document.querySelector('#peer-identity').dispatchEvent(new Event('input', {bubbles:true}))");
+    if (!(await evaluate("document.querySelector('#register-peer').disabled && !document.querySelector('#confirm-peer').disabled"))) throw new Error("Fingerprint confirmation gate was missing.");
+    await evaluate("document.querySelector('#confirm-peer').click();document.querySelector('#register-peer').click()");
+    await until(() => evaluate("Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state === 'connected'"));
+    };
+    await registerFromUI();
+    await evaluate("document.querySelector('#connection-list .remove-peer').click()");
+    if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent === '지문 확인 후 해제'"))) throw new Error("Peer removal confirmation was missing.");
+    await evaluate("document.querySelector('#connection-list .remove-peer').click()");
+    await until(() => evaluate("!Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && !document.querySelector('#connection-list li[data-node=demo-b]')"));
+    await registerFromUI();
+    console.log(JSON.stringify({browser:"Chrome headless",registrationFromUI:true, fingerprintConfirmationRequired:true,removalAndReregistrationFromUI:true,authenticatedPeerConnected:true}));
+  } else {
+  await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
+  await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
+  await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'unsubmitted'; document.querySelector('#target .up').click()");
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/' && document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
+  await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
+  await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'gui-created'; document.querySelector('#folder-form').requestSubmit()");
+  await until(() => evaluate("document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'gui-created')"));
+  await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'gui-created').click()");
+  // The loading placeholder also has class=empty. Wait for the verified server
+  // identity and completed listing, not just that temporary DOM placeholder.
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive/gui-created' && document.querySelector('#target .files .empty') && target.entries !== null && target.identity.length === 64 && !folderPending"));
+  await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button => button.title === 'hello-demo-a.txt').click()");
+  if (!(await evaluate("!document.querySelector('#copy').disabled"))) throw new Error("Copy action did not become available.");
+  await evaluate("document.querySelector('#copy').click()");
+  await until(() => evaluate(
+    "Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('hello-demo-a.txt') && " +
+    "row.textContent.includes('검증 완료') && row.textContent.includes('원본 수정 시각 보존') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"
+  ));
+  await evaluate("document.querySelector('#refresh').click()");
+  await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'hello-demo-a.txt')"));
+  if (options.screenshot) {
+    const captured = await request("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
+    await writeFile(options.screenshot, Buffer.from(captured.data, "base64"));
+  }
+  console.log(JSON.stringify({ browser: "Chrome headless", login: true, twoPanes: true,
+    folderCreationFromUI: true, targetChangeClosesForm: true, copyFromUI: true, destinationSubfolder: "archive/gui-created", remoteFileAppeared: true, completedSHA256Visible: true, modificationTimePreservationVisible: true }));
+  }
+} finally {
+  if (closeBrowser) await Promise.race([closeBrowser().catch(() => {}), setTimeout(1500)]);
+  ws?.close();
+  await Promise.race([chromeExited, setTimeout(1500)]);
+  if (chrome.exitCode === null) chrome.kill();
+  await Promise.race([chromeExited, setTimeout(3000)]);
+}
+
+async function until(fn, timeout = 18_000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await fn();
+    if (result) return result;
+    await setTimeout(75);
+  }
+  throw new Error("Browser state did not reach the expected condition.");
+}
