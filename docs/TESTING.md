@@ -9,6 +9,8 @@ go vet ./...
 
 CI is configured for Linux and Windows native tests plus a Linux image build/Compose rehearsal. Remote CI success must be observed on the actual commit; the presence of this workflow is not a passing result. CI does not connect to a NAS or validate a particular DSM ACL configuration. Linux service-UID-specific tests may skip when run under another UID; a green general test job must not be reported as that hardware test.
 
+Windows CI resolves its fixture temporary root before running tests. Windows short-name or junction aliases are not valid exported-directory paths; this setup gives synthetic fixtures the real path rather than weakening the application's canonical-directory checks. The workflow prints the original and resolved runner paths for diagnosis.
+
 After a local image build, the portable public-install test uses only fresh labelled resources and loopback ports:
 
 ```sh
