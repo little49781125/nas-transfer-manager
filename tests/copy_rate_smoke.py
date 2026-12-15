@@ -12,7 +12,7 @@ import time
 from mvp_smoke import BrowserAPI,await_server,free_port,hash_file,start,stop,wait_for
 
 
-def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_estimates=False,request_recovery=False,receipt_proofs=False):
+def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_estimates=False,request_recovery=False,receipt_proofs=False,folder_readiness_proofs=False):
     with tempfile.TemporaryDirectory(prefix='ntm-rate-test-',dir=os.environ.get('LOCALAPPDATA')) as local:
         root=Path(local)/'demo'
         ports=[free_port(),free_port()]
@@ -39,6 +39,7 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
                      'copyRateMode':True,'copyRateStage':stage,'jobTargetAllView':all_jobs,'screenshot':str(screenshot) if screenshot else None,
                      'transferEstimates':transfer_estimates,
                      'receiptProofs':receipt_proofs,
+                     'folderReadinessProofs':folder_readiness_proofs,
                      'receiptScreenshot':str(screenshot.with_stem(screenshot.stem+'-receipt')) if screenshot and receipt_proofs else None,
                      'requestRecovery':request_recovery,'replayRequest':replay_request if stage=='resume' else None,
                      'recoveryScreenshot':str(screenshot.with_stem(screenshot.stem+'-recovery')) if screenshot and stage=='pause' and request_recovery else None,
@@ -106,6 +107,8 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
                      'existing_targets_preserved':True,'nas_connection':False}
             if receipt_proofs:summary.update(receiver_checksum_persisted_after_completed_restart=True,
                 receiver_SHA256=source_hash,actual_Chrome_checksum_pair=True,legacy_and_mismatch_DOM_fixtures_rejected=True)
+            if folder_readiness_proofs:summary.update(actual_ready_folder_enables_copy=True,
+                legacy_listing_readable_without_write_controls=True,unready_states_DOM_fixtures_disable_actions=True)
         finally:
             for process in processes:stop(process)
     summary['temporary_fixture_cleaned']=True
@@ -120,5 +123,6 @@ if __name__=='__main__':
     parser.add_argument('--transfer-estimates',action='store_true')
     parser.add_argument('--request-recovery',action='store_true')
     parser.add_argument('--receipt-proofs',action='store_true')
+    parser.add_argument('--folder-readiness-proofs',action='store_true')
     args=parser.parse_args()
-    run(args.ntm.resolve(),args.demo.resolve(),args.browser_node,args.chrome,args.screenshot,args.all_jobs,args.transfer_estimates,args.request_recovery,args.receipt_proofs)
+    run(args.ntm.resolve(),args.demo.resolve(),args.browser_node,args.chrome,args.screenshot,args.all_jobs,args.transfer_estimates,args.request_recovery,args.receipt_proofs,args.folder_readiness_proofs)

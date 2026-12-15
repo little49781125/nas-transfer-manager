@@ -59,6 +59,10 @@ func (n *node) decodeBrowseCursor(token, share, path string) (browseCursor, erro
 }
 
 func (n *node) browsePage(ctx context.Context, e *export, share, path, token string) (fileList, error) {
+	return n.browsePageWithReadiness(ctx, e, share, path, token, false)
+}
+
+func (n *node) browsePageWithReadiness(ctx context.Context, e *export, share, path, token string, readiness bool) (fileList, error) {
 	if !ident.MatchString(share) || !validPath(path) {
 		return fileList{}, errPath
 	}
@@ -112,6 +116,9 @@ func (n *node) browsePage(ctx context.Context, e *export, share, path, token str
 	if err != nil {
 		return fileList{}, err
 	}
+	if readiness {
+		result.Destination = e.destinationReadiness(ctx, path, dir)
+	}
 	// Detect ordinary additions/removals/renames and a replaced path binding.
 	// This is a listing guard, not a snapshot of file contents or a defense
 	// against a privileged actor restoring filesystem timestamps.
@@ -148,7 +155,7 @@ func (n *node) pagedFiles(w http.ResponseWriter, r *http.Request, e *export, sha
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	result, err := n.browsePage(ctx, e, share, path, cursor)
+	result, err := n.browsePageWithReadiness(ctx, e, share, path, cursor, r.URL.Query().Get("readiness") == "1")
 	if errors.Is(err, errBrowsePage) {
 		fail(w, 409, "폴더 내용이 바뀌었거나 목록 시간이 지났습니다. 새로고침해서 다시 열어 주세요.")
 	} else if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {

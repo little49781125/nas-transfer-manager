@@ -6,6 +6,7 @@
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
 - SHA-256 verification, modification times, no-overwrite publication, upload/download and copy rate limits.
 - Independent receiver SHA-256 receipts for new file copies; preserve old completion records without inventing a missing receiver hash.
+- Read-only destination-folder readiness checks and clearer disabled copy/upload/folder actions when safety or permissions cannot be confirmed.
 - Korean UI with source/destination panes, folder shortcuts, multi-selection and verification details.
 - Initial public contributor, security, installation and release documentation.
 

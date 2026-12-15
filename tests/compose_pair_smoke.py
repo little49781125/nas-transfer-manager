@@ -187,6 +187,14 @@ def run(image):
                 node['api'].request('/api/folders', dict(node=node['id'], share='received', path='.', name='copies'),
                                      headers={'X-NTM-Target-Identity': node['pin']})
 
+            for node in nodes:
+                api = node['api']
+                other = next(n for n in nodes if n is not node)
+                local = api.get('/api/files', node=node['id'], share='received', path='copies', page='1', readiness='1')
+                remote = api.get('/api/files', node=other['id'], share='received', path='copies', page='1', readiness='1')
+                readonly = api.get('/api/files', node=node['id'], share='fixtures', path='.', page='1', readiness='1')
+                assert local['destination']['state'] == remote['destination']['state'] == 'ready'
+                assert readonly['destination']['state'] == 'read_only'
             proofs = []
             for source, target in (nodes, nodes[::-1]):
                 api = target['api']
@@ -240,7 +248,8 @@ def run(image):
                 node['api'].request('/api/identity', status=401)
             result = dict(success=True, run=run_id, real_Linux_Docker_nodes=2, image_id=image_id,
                           mTLS_pairing=True, bidirectional_proofs=proofs, both_nodes_restarted=True,
-                          completed_receipts_preserved=True, identities_peers_preserved=True, NAS_connections=0)
+                          completed_receipts_preserved=True, identities_peers_preserved=True,
+                          destination_readiness_verified=True, NAS_connections=0)
         finally:
             for node in reversed(nodes):
                 if 'owned' in locals():

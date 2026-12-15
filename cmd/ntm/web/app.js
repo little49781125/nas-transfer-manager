@@ -44,7 +44,7 @@ function pane(id) {
     path: ".", token: 0, identity: "", selection: null, list: root.querySelector(".files"),
     entries: null, truncated: false, filter: root.querySelector(".file-filter"), sort: root.querySelector(".file-sort"),
     searchInfo: null, searchAbort: null,
-    cursor: "", listingVersion: "", pageLoading: false, pageError: "", skipped: 0,
+    cursor: "", listingVersion: "", pageLoading: false, pageError: "", skipped: 0, destinationState: "unverified",
     selected: new Map(), visibleEntries: [], anchor: null,
   };
 }
@@ -174,7 +174,7 @@ function updateCopy() {
     byId("folder-form").hidden = true;
   }
   const sourceReady = !source.pageLoading && /^[a-f0-9]{64}$/.test(source.identity);
-  const writable = !target.pageLoading && target.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(target.identity);
+  const writable = !target.pageLoading && target.destinationState === "ready" && target.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(target.identity);
   copyButton.disabled = !active || copyPending || uploadPending || Boolean(copyRecovery) || source.selected.size === 0 || !sourceReady || !writable;
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
@@ -182,8 +182,18 @@ function updateCopy() {
   copyButton.textContent = source.selected.size > 1 ? "③ 선택한 " + source.selected.size + "개를 여기에 복사" : "③ 여기에 복사";
   const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
     (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
-  byId("copy-route").textContent = target.share.selectedOptions[0]?.dataset.writable === "false" ? "이 폴더는 보기만 가능합니다. 저장할 수 있는 다른 폴더를 선택하세요." :
-    (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
+  const destinationMessages = {
+    checking: "저장할 폴더를 확인하는 중입니다.",
+    read_only: "이 폴더는 보기만 가능합니다. 저장할 수 있는 다른 폴더를 선택하세요.",
+    permissions: "현재 이 폴더에 안전하게 저장할 수 없습니다. 다른 폴더를 선택해 주세요.",
+    staging: "파일을 안전하게 받을 준비가 되지 않았습니다. 앱의 저장 공간 상태를 확인해 주세요.",
+    unavailable: "폴더의 연결 상태가 바뀌었습니다. 새로고침해 다시 열어 주세요.",
+    unverified: "저장 가능 여부를 확인할 수 없습니다. 양쪽 앱의 버전을 확인해 주세요.",
+  };
+  const destinationState = target.share.selectedOptions[0]?.dataset.writable === "false" ? "read_only" : target.destinationState;
+  byId("copy-route").textContent = !target.share.value ? "저장할 폴더를 선택해 주세요." : target.searchInfo ? "검색 결과에서 저장할 폴더를 열어 주세요." :
+    destinationState !== "ready" ? destinationMessages[destinationState] || destinationMessages.unverified :
+      (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
   byId("new-folder").disabled = !active || folderPending || copyPending || !writable;
   byId("folder-form").querySelector("button").disabled = !active || folderPending || !writable;
   source.root.inert = copyPending;
@@ -331,8 +341,13 @@ function renderFiles(panel, preserveSelection = false) {
 }
 
 function resetPages(panel) {
-  panel.cursor = ""; panel.listingVersion = ""; panel.pageLoading = false; panel.pageError = ""; panel.skipped = 0;
+  panel.cursor = ""; panel.listingVersion = ""; panel.pageLoading = false; panel.pageError = ""; panel.skipped = 0; panel.destinationState = "unverified";
   updatePageControls(panel);
+}
+
+function checkedDestinationState(data) {
+  const state = data?.destination?.state;
+  return ["ready", "read_only", "permissions", "staging", "unavailable"].includes(state) ? state : "unverified";
 }
 
 function updatePageControls(panel) {
@@ -367,15 +382,17 @@ async function moreFiles(panel) {
   const token = ++panel.token, node = panel.node.value, share = panel.share.value, path = panel.path, cursor = panel.cursor;
   panel.pageLoading = true; panel.pageError = ""; clearCopyPlan(); updateCopy();
   try {
-    const data = await api(pathURL("/api/files",{node,share,path,page:"1",cursor}),undefined,undefined,{"X-NTM-Source-Identity":panel.identity});
+    const data = await api(pathURL("/api/files",{node,share,path,page:"1",cursor,readiness:"1"}),undefined,undefined,{"X-NTM-Source-Identity":panel.identity});
     if (token !== panel.token || !active) return;
     checkedFilePage(data,panel);
     panel.entries.push(...data.entries); panel.cursor = data.next_cursor || ""; panel.truncated = data.truncated;
+    panel.destinationState = checkedDestinationState(data);
     panel.skipped += data.skipped || 0;
     renderFiles(panel,true);
   } catch (error) {
     if (token !== panel.token || !active) return;
     panel.pageError = error.message;
+    panel.destinationState = "unverified";
     if (![429,503].includes(error.status)) {
       panel.entries = null; panel.identity = ""; panel.cursor = ""; panel.listingVersion = "";
       clearFileSelection(panel);
@@ -398,6 +415,7 @@ async function listFiles(panel) {
   const token = ++panel.token;
   panel.entries = null; panel.identity = "";
   resetPages(panel);
+  panel.destinationState = "checking";
   panel.root.querySelector(".list-status").textContent = "";
   clearFileSelection(panel);
   panel.root.querySelector(".path").textContent = "/" + (panel.path === "." ? "" : panel.path);
@@ -413,15 +431,20 @@ async function listFiles(panel) {
     const node = panel.node.value, share = panel.share.value, path = panel.path;
     const identity = await nodeViewIdentity(node);
     if (panel.token !== token || !active) return;
-    const data = await api(pathURL("/api/files", {node,share,path,page:"1"}), undefined, undefined, {"X-NTM-Source-Identity":identity});
+    const data = await api(pathURL("/api/files", {node,share,path,page:"1",readiness:"1"}), undefined, undefined, {"X-NTM-Source-Identity":identity});
     if (panel.token !== token || !active) return;
     checkedFilePage(data);
     panel.entries = data.entries; panel.identity = identity;
+    panel.destinationState = checkedDestinationState(data);
     panel.cursor = data.next_cursor || ""; panel.listingVersion = data.listing_version || ""; panel.skipped = data.skipped || 0;
     panel.truncated = data.truncated === true;
     renderFiles(panel);
   } catch (error) {
-    if (panel.token === token) panel.list.replaceChildren(element("li", error.message, "error"));
+    if (panel.token === token) {
+      panel.destinationState = "unavailable";
+      panel.list.replaceChildren(element("li", error.message, "error"));
+      updateCopy();
+    }
   }
 }
 
