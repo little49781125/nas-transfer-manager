@@ -4,6 +4,7 @@
 
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
+- Active copies save recent progress so an unexpected receiver restart can display it while the job waits for the user to resume. The resumed copy verifies its stored chunks before continuing.
 - SHA-256 verification, modification times, no-overwrite publication, upload/download and copy rate limits.
 - Independent receiver SHA-256 receipts for new file copies; preserve old completion records without inventing a missing receiver hash.
 - Read-only destination-folder readiness checks and clearer disabled copy/upload/folder actions when safety or permissions cannot be confirmed.
