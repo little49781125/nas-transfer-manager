@@ -61,3 +61,5 @@ python tests/large_transfer_smoke.py --ntm ./ntm --demo ./ntm-demo --timeout 300
 ```
 
 The test kills the receiver after the committed progress crosses 4 GiB, restarts it with the same state, and resumes the original job. It checks the recent progress stored in SQLite, the durable chunk log, independent SHA-256 hashes, modification time and destination protection. This exercises abrupt process termination on the test PC. It does not simulate power loss or connect to a NAS.
+
+For the folder limit, run `python tests/tree_smoke.py --ntm ./ntm --demo ./ntm-demo --full-tree` with Python 3.11 or later. The synthetic folder contains 507 files and five directories including its root. The test first checks that one additional entry is rejected without creating a destination. It then copies the 512 entries with a pause and restart, and checks file hashes, modification times, empty directories and existing-target protection.

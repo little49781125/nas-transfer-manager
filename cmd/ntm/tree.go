@@ -16,6 +16,9 @@ import (
 const maxTreeEntries = 512
 const treePlanPrefix = "folder-plan/"
 
+var errTreeEntries = errors.New("선택한 폴더 자체와 안의 파일·폴더를 합쳐 복사 한도인 512개 항목을 넘습니다. 더 작은 폴더를 선택하세요.")
+var errTreeBytes = errors.New("선택한 폴더는 복사 한도인 64 GiB를 넘습니다. 더 작은 폴더를 선택하세요.")
+
 type treeDirectory struct {
 	Path    string `json:"path"`
 	Version string `json:"version"`
@@ -59,8 +62,14 @@ func insideTree(parent, child string) bool {
 func manifestHash(manifest treeManifest) string { raw, _ := json.Marshal(manifest); return shaHex(raw) }
 
 func validateTreeManifest(m treeManifest) error {
-	if len(m.Directories) == 0 || m.Files == nil || len(m.Directories)+len(m.Files) > maxTreeEntries || m.Directories[0].Path != "." || m.Size < 0 || m.Size > maxFileSize {
-		return errors.New("folder exceeds the current 512-entry or 64 GiB limit")
+	if len(m.Directories)+len(m.Files) > maxTreeEntries {
+		return errTreeEntries
+	}
+	if m.Size > maxFileSize {
+		return errTreeBytes
+	}
+	if len(m.Directories) == 0 || m.Files == nil || m.Directories[0].Path != "." || m.Size < 0 {
+		return errors.New("invalid folder manifest")
 	}
 	seen := make(map[string]bool)
 	directories := make(map[string]bool)
@@ -82,7 +91,7 @@ func validateTreeManifest(m treeManifest) error {
 		pathBytes += len(f.Path)
 		size += f.Size
 		if size > maxFileSize {
-			return errors.New("folder exceeds the current 64 GiB limit")
+			return errTreeBytes
 		}
 	}
 	if size != m.Size || pathBytes > 128<<10 {
@@ -145,8 +154,11 @@ func (n *node) localTree(ctx context.Context, ref sourceRef) (treeManifest, erro
 				m.Files = append(m.Files, treeFile{Path: child, Version: shaHex([]byte(version)), Size: size})
 				m.Size += size
 			}
-			if len(m.Directories)+len(m.Files)+len(pending) > maxTreeEntries || m.Size > maxFileSize {
-				return treeManifest{}, errors.New("folder exceeds the current 512-entry or 64 GiB limit")
+			if len(m.Directories)+len(m.Files)+len(pending) > maxTreeEntries {
+				return treeManifest{}, errTreeEntries
+			}
+			if m.Size > maxFileSize {
+				return treeManifest{}, errTreeBytes
 			}
 		}
 	}

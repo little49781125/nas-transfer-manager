@@ -28,7 +28,7 @@ def inventory(root):
     return content, checksum
 
 
-def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
+def run(binary,demo,browser_node=None,chrome=None,screenshot=None,full_tree=False):
     with tempfile.TemporaryDirectory(prefix="ntm-folder-test-") as local:
         root = Path(local) / "demo"
         ports = [free_port(),free_port()]
@@ -49,6 +49,10 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             large.write(b"unaligned tail\r\n!")
         (source / "nested" / "deep" / "zero.bin").write_bytes(b"")
         (source / "한글" / "글.txt").write_text("합성 파일 내용\n",encoding="utf-8")
+        if full_tree:
+            # Five directories (including the root) and 507 files.
+            for i in range(503):
+                (source / "nested" / f"file-{i:04}.txt").write_text(f"synthetic entry {i}\n", encoding="utf-8")
         gui_source = source.parent / "gui-tree"
         (gui_source / "empty").mkdir(parents=True)
         (gui_source / "small.txt").write_bytes(b"folder copied from the actual Chrome UI\n")
@@ -69,6 +73,20 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             api = apis[0]
             copy = {"source":{"node":"demo-a","share":"fixtures","path":"tree-fixture"},
                     "target_node":"demo-b","target_share":"received","directory":True}
+            if full_tree:
+                extra = source / "overflow.txt"
+                extra.write_bytes(b"over the supported entry count")
+                overflow = api.request("/api/jobs", {**copy, "name": "over-limit"})["spec"]["id"]
+                def overflow_result():
+                    item = next(job for job in api.get("/api/jobs", node="demo-b") if job["spec"]["id"] == overflow)
+                    assert item["state"] != "complete"
+                    return item if item["state"] == "failed" else None
+
+                rejected = wait_for(overflow_result)
+                assert "512개 항목" in rejected["reason"], rejected["reason"]
+                assert rejected["bytes"] == 0 and not destination.with_name("over-limit").exists()
+                assert extra.read_bytes() == b"over the supported entry count"
+                extra.unlink()
             job_id = api.request("/api/jobs",copy)["spec"]["id"]
             def current():
                 return next(job for job in api.get("/api/jobs",node="demo-b") if job["spec"]["id"]==job_id)
@@ -91,12 +109,12 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 item = current()
                 assert item["state"]!="failed",item.get("reason")
                 return item if item["state"]=="complete" else None
-            completed = wait_for(complete,60)
+            completed = wait_for(complete,180 if full_tree else 60)
             assert completed["resumed_at"]==paused,(completed["resumed_at"],paused)
             actual,actual_checksum = inventory(destination)
             assert {file.relative_to(destination).as_posix():file.stat().st_mtime_ns for file in destination.rglob("*") if file.is_file()} == expected_times
             assert actual==expected and actual_checksum==expected_checksum==completed["tree"]["manifest_sha256"]
-            assert completed["tree"]["verified"]==completed["tree"]["files"]==4
+            assert completed["tree"]["verified"]==completed["tree"]["files"]==len(expected["files"])
             api.request("/api/jobs",copy,status=409)
             assert inventory(destination)==(expected,expected_checksum)
             if browser_node:
@@ -109,12 +127,12 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                                input=json.dumps(payload).encode(),check=True,timeout=60)
                 assert inventory(gui_source)==inventory(root/"demo-b"/"received"/"gui-tree")
             assert inventory(source)==(expected,expected_checksum)
-            summary = {"local_processes":2,"directory_copy":True,"files":4,"directories_including_root":len(expected["directories"]),
+            summary = {"local_processes":2,"directory_copy":True,"files":len(expected["files"]),"directories_including_root":len(expected["directories"]),
                        "bytes":completed["bytes"],"paused_bytes":paused,"resumed_at":completed["resumed_at"],
                        "independent_file_sha256":True,"manifest_sha256":expected_checksum,"restart_verified":True,
                        "empty_directory_preserved":True,"existing_target_preserved":True,"source_unchanged":True,
                        "file_modification_times_preserved":True,
-                       "browser_tested":bool(browser_node)}
+                       "browser_tested":bool(browser_node),"entry_overflow_rejected":full_tree}
         finally:
             for process in processes:
                 stop(process)
@@ -129,7 +147,8 @@ if __name__ == "__main__":
     parser.add_argument("--browser-node",type=Path)
     parser.add_argument("--chrome",type=Path)
     parser.add_argument("--screenshot",type=Path)
+    parser.add_argument("--full-tree",action="store_true",help="exercise the 512-entry limit and reject one additional entry")
     args = parser.parse_args()
     if bool(args.browser_node)!=bool(args.chrome):
         parser.error("supply both browser-node and chrome")
-    run(args.ntm.resolve(),args.demo.resolve(),args.browser_node,args.chrome,args.screenshot)
+    run(args.ntm.resolve(),args.demo.resolve(),args.browser_node,args.chrome,args.screenshot,args.full_tree)
