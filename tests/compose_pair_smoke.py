@@ -57,7 +57,7 @@ class LoopbackHTTPS(urllib.request.HTTPSHandler):
         return self.do_open(connection, request)
 
 
-def run(image):
+def run(image, disconnect_network=False):
     docker = shutil.which('docker') or str(Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs/DockerDesktop/resources/bin/docker.exe')
     assert Path(docker).is_file(), 'Docker CLI required'
     endpoint = ['--host', 'npipe:////./pipe/dockerDesktopLinuxEngine'] if os.name == 'nt' else []
@@ -77,6 +77,7 @@ def run(image):
     image_id = inspect('image', image)['Id']
     nodes = []
     created_network = False
+    detachable_id = None
     result = None
     print(json.dumps(dict(event='disposable_pair_start', run=run_id, NAS_connections=0)), flush=True)
     with tempfile.TemporaryDirectory(prefix='ntm-compose-pair-') as temporary:
@@ -117,7 +118,7 @@ def run(image):
                     urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
                 node['api'] = api
 
-            def owned(node):
+            def owned(node, *, allow_detached=False):
                 ids = command('container', 'ls', '-aq', '--no-trunc', '--filter', 'label=com.docker.compose.project=' + node['project']).decode().splitlines()
                 rows = [inspect('container', cid) for cid in ids]
                 for row in rows:
@@ -129,7 +130,8 @@ def run(image):
                     assert hc['Memory'] == hc['MemorySwap'] == 256 << 20 and not hc['Privileged']
                     assert len(row['Mounts']) == 1 and row['Mounts'][0]['Type'] == 'volume'
                     assert row['Mounts'][0]['Name'] == node['volume'] and row['Mounts'][0]['Destination'] == '/data'
-                    assert set(row['NetworkSettings']['Networks']) == {network}
+                    networks = set(row['NetworkSettings']['Networks'])
+                    assert networks == {network} or (allow_detached and row['Id'] == detachable_id and not networks)
                     assert hc['PortBindings'] == {'8443/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(node['port'])}]}
                 return rows
 
@@ -265,14 +267,33 @@ def run(image):
                 return item if item['state'] == state else None
 
             wait_for(lambda: recovery_job()['bytes'] >= CHUNK, 15)
-            command('container', 'stop', '--time', '5', source_container['Id'])
-            stopped = inspect('container', source_container['Id'])
-            assert not stopped['State']['Running']
+            source_id = source_container['Id']
+            if disconnect_network:
+                bridge = inspect('network', network)
+                assert bridge['Labels'] == {label: run_id}
+                assert set(bridge['Containers']) == {source_id, target_container['Id']}
+                detachable_id = source_id
+                command('network', 'disconnect', network, source_id)
+                detached, = owned(source, allow_detached=True)
+                assert detached['State']['Running'] and not detached['NetworkSettings']['Networks']
+                assert set(inspect('network', network)['Containers']) == {target_container['Id']}
+            else:
+                command('container', 'stop', '--time', '5', source_id)
+                assert not inspect('container', source_id)['State']['Running']
             interrupted = wait_for(lambda: recovery_state('reconnecting'), 30)
             assert CHUNK <= interrupted['bytes'] < len(source['data'])
             assert interrupted['bytes'] % CHUNK == 0 and interrupted['retry_count'] > 0
             assert api.get('/api/files', node=target['id'], share='received', path='recovery')['entries'] == []
-            command('container', 'start', source_container['Id'])
+            if disconnect_network:
+                bridge = inspect('network', network)
+                assert bridge['Labels'] == {label: run_id} and set(bridge['Containers']) == {target_container['Id']}
+                command('network', 'connect', '--alias', source['id'], network, source_id)
+                restored, = owned(source)
+                assert restored['Id'] == source_id and restored['State']['Running']
+                assert restored['State']['StartedAt'] == source_container['State']['StartedAt']
+                assert set(inspect('network', network)['Containers']) == {source_id, target_container['Id']}
+            else:
+                command('container', 'start', source_id)
             recovered = wait_for(lambda: recovery_state('complete'), 50)
             assert recovered['resumed_at'] == interrupted['bytes']
             assert recovered['received_sha256'] == recovered['source_meta']['sha256'] == source['sha256']
@@ -282,10 +303,12 @@ def run(image):
             current_target, = owned(target)
             assert current_target['Id'] == target_container['Id']
             assert current_target['State']['StartedAt'] == target_container['State']['StartedAt']
-            source['api'].login(password)
+            if not disconnect_network:
+                source['api'].login(password)
             reconnect_proof = dict(job_id=recovery_id, bytes=len(source['data']),
                                    interrupted_at=interrupted['bytes'], resumed_at=recovered['resumed_at'],
-                                   independent_sha256=source['sha256'], receiver_restarted=False)
+                                   independent_sha256=source['sha256'], receiver_restarted=False,
+                                   source_restarted=not disconnect_network, network_detached=disconnect_network)
             for node in nodes:
                 other = next(n for n in nodes if n is not node)
                 assert node['api'].get('/api/peers/status', node=other['id'])['state'] == 'connected'
@@ -299,7 +322,7 @@ def run(image):
         finally:
             for node in reversed(nodes):
                 if 'owned' in locals():
-                    owned(node)
+                    owned(node, allow_detached=True)
                 else:
                     assert not command('container', 'ls', '-aq', '--filter', 'label=com.docker.compose.project=' + node['project']).strip()
                 command(*node['args'], 'down', '--timeout', '5', env=node['env'])
@@ -322,4 +345,7 @@ def run(image):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--image', required=True)
-    run(parser.parse_args().image)
+    parser.add_argument('--disconnect-network', action='store_true',
+                        help='detach and reconnect the source test network without stopping either app')
+    args = parser.parse_args()
+    run(args.image, args.disconnect_network)

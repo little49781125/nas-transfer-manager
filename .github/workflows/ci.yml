@@ -63,4 +63,4 @@ jobs:
           persist-credentials: false
       - run: docker build --tag ntm-ci .
       - run: python3 tests/compose_smoke.py --image ntm-ci
-      - run: python3 tests/compose_pair_smoke.py --image ntm-ci
+      - run: python3 tests/compose_pair_smoke.py --image ntm-ci --disconnect-network

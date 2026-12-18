@@ -25,6 +25,8 @@ The second script prepares two independent Compose nodes on a dedicated Docker b
 
 The test publishes only loopback ports. Its HTTP adapter routes the test DNS names to those ports and retains TLS hostname and certificate checks. The apps use ordinary Docker DNS and mTLS. The bridge has the same outbound capability as the public Compose example. The test uses synthetic data and connects to no NAS.
 
+Run `python tests/compose_pair_smoke.py --image ntm:local --disconnect-network` to interrupt only the source's connection to the disposable bridge. Both app processes stay running during that copy. The test waits for the receiver to report reconnection, confirms the destination is still hidden, restores the source's Docker DNS name and checks the resumed offset and independent SHA-256. This exercises Docker network loss and recovery on the test PC.
+
 ## Real browser integration
 
 Build a native app and demo launcher. The scripts use disposable loopback processes and synthetic files, never a NAS.
