@@ -51,3 +51,13 @@ The folder-readiness option checks an actual writable target, requests a legacy-
 - These results do not validate every share ACL, simultaneous external source edits, multi-NIC speed, power-loss durability or long-term unattended operation.
 
 Private execution logs, actual addresses, certificates, databases and backups are not published. Public tests must stand on their own and use synthetic fixtures. Report unrun tests as unverified and retain failures honestly.
+
+## Large file recovery
+
+Use the freshly built `ntm` and `ntm-demo` binaries to run the optional native loopback test. It requires at least 16 GiB free in the local temporary storage and creates a synthetic 4.25 GiB file plus its copy. The timeout is in seconds.
+
+```sh
+python tests/large_transfer_smoke.py --ntm ./ntm --demo ./ntm-demo --timeout 300 --crash-receiver
+```
+
+The test kills the receiver after the committed progress crosses 4 GiB, restarts it with the same state, and resumes the original job. It checks the recent progress stored in SQLite, the durable chunk log, independent SHA-256 hashes, modification time and destination protection. This exercises abrupt process termination on the test PC. It does not simulate power loss or connect to a NAS.

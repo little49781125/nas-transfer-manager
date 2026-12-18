@@ -29,6 +29,7 @@
 !/tests/
 /tests/*
 !/tests/mvp_smoke.py
+!/tests/large_transfer_smoke.py
 !/tests/mvp_browser.mjs
 !/tests/copy_rate_smoke.py
 !/tests/compose_smoke.py

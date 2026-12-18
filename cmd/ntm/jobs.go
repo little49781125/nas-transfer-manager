@@ -486,6 +486,11 @@ func (s *jobStore) copy(ctx context.Context, item *job) error {
 	return s.copyFile(ctx, item, "", s.publishStatus)
 }
 
+// The chunk log remains the recovery authority. Persist occasional progress
+// snapshots so an unclean restart can show a recent value without scanning the
+// staged file at startup or committing a SQLite transaction for each chunk.
+const copyProgressSaveInterval = 2 * time.Second
+
 func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion string, report func(job, bool) error) error {
 	ctx = withCopyPacer(ctx, item.Spec.MaxBytesPerSecond)
 	// A retry must calculate its own receiver digest. Never reuse a prior
@@ -601,6 +606,7 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		}
 	}
 	start := time.Now()
+	lastProgressSave := start
 	for offset < meta.Size {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -619,9 +625,14 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 			return err
 		}
 		offset += int64(len(data))
-		item.Done, item.Rate = offset, float64(offset-item.ResumedAt)/max(0.001, time.Since(start).Seconds())
-		if err := report(*item, false); err != nil {
+		now := time.Now()
+		item.Done, item.Rate = offset, float64(offset-item.ResumedAt)/max(0.001, now.Sub(start).Seconds())
+		persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
+		if err := report(*item, persist); err != nil {
 			return err
+		}
+		if persist {
+			lastProgressSave = time.Now()
 		}
 	}
 	if err := stage.Sync(); err != nil {
