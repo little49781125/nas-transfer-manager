@@ -21,7 +21,9 @@ python tests/compose_pair_smoke.py --image ntm:local
 
 It checks the actual public Compose setup, non-root isolation, synthetic upload/copy, pause/restart/resume, the persisted receiver checksum, modification times and409 destination protection. The fixture is a self-copy within one Linux container; the separate two-node browser tests cover the peer workflow. These scopes must not be conflated. Cleanup checks exact project/image/volume ownership and never performs a system prune.
 
-The second script prepares two independent Compose nodes on a fresh dedicated Docker bridge, pairs their real public identities, copies in both directions, restarts both nodes during each paused transfer and checks independent downloads, timestamps, destination conflicts and persisted receiver receipts. It publishes only loopback ports. Its PC-side HTTP adapter routes the test DNS names to those ports while retaining the original TLS hostname and certificate checks; the apps use ordinary Docker DNS and real mTLS. The bridge has the same outbound capability as the public Compose example; this is not an egress-blocking test. No NAS or host data mount is involved.
+The second script prepares two independent Compose nodes on a dedicated Docker bridge. It pairs the nodes, copies in both directions, and restarts both nodes during each paused transfer. It checks independent downloads, timestamps, destination conflicts and persisted receiver receipts. In a separate copy, it stops the source after a committed chunk and checks automatic recovery at the recorded offset once the source starts again. The receiver stays running throughout that copy.
+
+The test publishes only loopback ports. Its HTTP adapter routes the test DNS names to those ports and retains TLS hostname and certificate checks. The apps use ordinary Docker DNS and mTLS. The bridge has the same outbound capability as the public Compose example. The test uses synthetic data and connects to no NAS.
 
 ## Real browser integration
 

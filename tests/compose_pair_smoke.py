@@ -241,6 +241,51 @@ def run(image):
                 target = next(n for n in nodes if n['id'] == proof['target'])
                 saved = next(j for j in target['api'].get('/api/jobs', node=target['id']) if j['spec']['id'] == proof['job_id'])
                 assert saved['state'] == 'complete' and saved['received_sha256'] == proof['independent_sha256']
+
+            # Keep the receiver running and interrupt the source after a durable
+            # chunk. No pause or resume request is sent for this job.
+            source, target = nodes
+            api = target['api']
+            api.request('/api/folders', dict(node=target['id'], share='received', path='.', name='recovery'),
+                        headers={'X-NTM-Target-Identity': target['pin']})
+            spec = dict(source=dict(node=source['id'], share='received', path='source.bin'), target_node=target['id'],
+                        target_share='received', target_path='recovery', max_bytes_per_second=CHUNK // 4,
+                        expected_source_identity=source['pin'], request_key=secrets.token_hex(32))
+            recovery_id = api.request('/api/jobs', spec, headers={'X-NTM-Target-Identity': target['pin']})['spec']['id']
+            source_container, = owned(source)
+            target_container, = owned(target)
+
+            def recovery_job():
+                item = next(j for j in api.get('/api/jobs', node=target['id']) if j['spec']['id'] == recovery_id)
+                assert item['state'] != 'failed', item.get('reason')
+                return item
+
+            def recovery_state(state):
+                item = recovery_job()
+                return item if item['state'] == state else None
+
+            wait_for(lambda: recovery_job()['bytes'] >= CHUNK, 15)
+            command('container', 'stop', '--time', '5', source_container['Id'])
+            stopped = inspect('container', source_container['Id'])
+            assert not stopped['State']['Running']
+            interrupted = wait_for(lambda: recovery_state('reconnecting'), 30)
+            assert CHUNK <= interrupted['bytes'] < len(source['data'])
+            assert interrupted['bytes'] % CHUNK == 0 and interrupted['retry_count'] > 0
+            assert api.get('/api/files', node=target['id'], share='received', path='recovery')['entries'] == []
+            command('container', 'start', source_container['Id'])
+            recovered = wait_for(lambda: recovery_state('complete'), 50)
+            assert recovered['resumed_at'] == interrupted['bytes']
+            assert recovered['received_sha256'] == recovered['source_meta']['sha256'] == source['sha256']
+            query = urllib.parse.urlencode(dict(node=target['id'], share='received', path='recovery/source.bin',
+                                                source_identity=target['pin']))
+            assert hashlib.sha256(api.request('/api/download?' + query, raw=True)).hexdigest() == source['sha256']
+            current_target, = owned(target)
+            assert current_target['Id'] == target_container['Id']
+            assert current_target['State']['StartedAt'] == target_container['State']['StartedAt']
+            source['api'].login(password)
+            reconnect_proof = dict(job_id=recovery_id, bytes=len(source['data']),
+                                   interrupted_at=interrupted['bytes'], resumed_at=recovered['resumed_at'],
+                                   independent_sha256=source['sha256'], receiver_restarted=False)
             for node in nodes:
                 other = next(n for n in nodes if n is not node)
                 assert node['api'].get('/api/peers/status', node=other['id'])['state'] == 'connected'
@@ -249,7 +294,8 @@ def run(image):
             result = dict(success=True, run=run_id, real_Linux_Docker_nodes=2, image_id=image_id,
                           mTLS_pairing=True, bidirectional_proofs=proofs, both_nodes_restarted=True,
                           completed_receipts_preserved=True, identities_peers_preserved=True,
-                          destination_readiness_verified=True, NAS_connections=0)
+                          destination_readiness_verified=True, automatic_reconnect=reconnect_proof,
+                          NAS_connections=0)
         finally:
             for node in reversed(nodes):
                 if 'owned' in locals():
