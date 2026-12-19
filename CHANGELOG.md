@@ -9,6 +9,7 @@
 - Independent receiver SHA-256 receipts for new file copies; preserve old completion records without inventing a missing receiver hash.
 - Read-only destination-folder readiness checks and clearer disabled copy/upload/folder actions when safety or permissions cannot be confirmed.
 - Korean UI with source/destination panes, folder shortcuts, multi-selection and verification details.
+- Read a bounded plain-text preview of a selected local or remote file in the browser.
 - Initial public contributor, security, installation and release documentation.
 
 No stable release has been published. General Synology ACL-preserving writes, native macOS support and media/trash/archive features are not completed.

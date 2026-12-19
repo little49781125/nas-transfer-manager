@@ -618,10 +618,37 @@ try {
       await until(() => evaluate("Array.from(document.querySelectorAll('#source .row')).some(button => button.title === " + JSON.stringify(name) + ")"));
       await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === " + JSON.stringify(name) + ").click()");
       if (!(await evaluate("!document.querySelector('#download').disabled && document.querySelector('#file-details').textContent.includes('수정')"))) throw new Error("File download or metadata was unavailable.");
+      if (options.textPreview) {
+        await evaluate("document.querySelector('#preview').click()");
+        await until(() => evaluate("document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === " + JSON.stringify(options.downloadExpected[node])));
+        await evaluate("document.querySelector('#text-preview form button').click()");
+        await until(() => evaluate("!document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === ''"));
+      }
       await evaluate("document.querySelector('#download').click()");
       await until(async () => (await readFile(join(options.downloadDirectory,name),"utf8").catch(() => null)) === options.downloadExpected[node]);
     }
-    if (options.screenshot) {
+    if (options.textPreview) {
+      await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+      for (const [name,condition] of [
+        ["preview-long.txt", "content.textContent.startsWith('<b>synthetic text</b>') && content.textContent.length===65536 && !content.querySelector('b') && status.textContent.includes('64 KiB')"],
+        ["preview-binary.log", "content.hidden && status.textContent.includes('텍스트로 미리 볼 수 없습니다')"],
+        ["preview-utf16.txt", "content.textContent==='한글 · UTF-16'"],
+        ["preview-empty.txt", "content.hidden && status.textContent==='빈 파일입니다.'"],
+      ]) {
+        const button = "Array.from(document.querySelectorAll('#source .row')).find(button => button.title === " + JSON.stringify(name) + ")";
+        await until(() => evaluate("Boolean(" + button + ")"));
+        await evaluate(button + ".click();document.querySelector('#preview').click()");
+        await until(() => evaluate("(() => {const content=document.querySelector('#preview-content');const status=document.querySelector('#preview-status');return document.querySelector('#text-preview').open && (" + condition + ");})()"));
+        if (!(await evaluate("(() => {const rect=document.querySelector('#text-preview').getBoundingClientRect();return innerWidth===390 && rect.left>=0 && rect.right<=innerWidth;})()"))) throw new Error("Preview overflowed the mobile viewport.");
+        if (options.screenshot && name === "preview-long.txt") {
+          const captured = await request("Page.captureScreenshot",{format:"png"});
+          await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
+        }
+        await evaluate("document.querySelector('#text-preview form button').click()");
+        await until(() => evaluate("!document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === ''"));
+      }
+    }
+    if (options.screenshot && !options.textPreview) {
       const layout = await request("Page.getLayoutMetrics");
       const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
         clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,1400),scale:1}});
@@ -629,9 +656,10 @@ try {
     }
     await evaluate("document.querySelector('#source button[aria-label=\"nested 폴더 복사 선택\"]').click()");
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
+    if (options.textPreview && !(await evaluate("document.querySelector('#preview').disabled"))) throw new Error("Folder preview was enabled.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,mobileWidth:390,mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,mobileWidth:390,mobileOverflow:false,textPreviewVerified:Boolean(options.textPreview)}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]')"));
     await evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]').click()");
