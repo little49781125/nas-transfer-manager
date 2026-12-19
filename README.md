@@ -19,6 +19,7 @@ NAS Transfer Manager is an independent, Docker-oriented web file manager for dir
 - Per-folder destination checks with clear read-only/unavailable states before copying, uploading or creating a folder.
 - Administrator login with Argon2id, secure sessions, CSRF checks and pinned peer identities.
 - Browser upload with incremental hashing and resumable chunks; local/remote downloads with HTTP Range support.
+- Plain-text preview of the first 64 KiB of a selected file on either NAS.
 
 The core uses Go, SQLite and browser JavaScript. It does not require a DSM host agent or a Docker socket inside the application.
 

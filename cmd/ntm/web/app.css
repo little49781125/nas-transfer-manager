@@ -93,6 +93,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .empty, .notice, .error { padding: 10px 6px; color: var(--muted); font-size: .9rem; }
 .notice:empty, .error:empty { display: none; }
 .notice { overflow-wrap: anywhere; }
+#text-preview { width: min(42rem, calc(100% - 2rem)); max-width: none; padding: 1rem; color: var(--ink); border: 1px solid var(--line); border-radius: 12px; }
+#text-preview::backdrop { background: rgb(0 0 0 / .48); }
+#preview-file, #preview-content { overflow-wrap: anywhere; }
+#preview-content { white-space: pre-wrap; max-height: 55vh; overflow: auto; background: #f3f6f8; border-radius: 6px; padding: .75rem; }
 .error { color: #a4232a; }
 .workspace-title + .notice, .workspace-title { margin-bottom: 14px; }
 .jobs { margin-top: 16px; }

@@ -31,6 +31,9 @@ let copyPlan = null;
 let copyRecovery = null;
 let copyAbort = null;
 let loginEpoch = 0;
+let previewAbort = null;
+const previewLimit = 64 * 1024;
+const textPreviewExtension = /\.(?:txt|log|md|csv|tsv|json|xml|ya?ml|ini|conf)$/i;
 const selectionLimit = 100;
 
 function clearPasswordForm() {
@@ -70,6 +73,7 @@ async function api(route, payload, signal, headers = {}) {
 }
 
 function showLogin() {
+  closeTextPreview();
   active = false;
   ++loginEpoch;
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
@@ -179,6 +183,7 @@ function updateCopy() {
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
   byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
+  byId("preview").disabled = byId("download").disabled || !textPreviewExtension.test(source.selection?.path || "");
   copyButton.textContent = source.selected.size > 1 ? "③ 선택한 " + source.selected.size + "개를 여기에 복사" : "③ 여기에 복사";
   const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
     (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
@@ -1199,6 +1204,91 @@ byId("select-visible").addEventListener("click",()=>{
   source.anchor = null; updateSelection(source);
 });
 byId("clear-selection").addEventListener("click",()=>{ if (!copyPending) { clearFileSelection(source); updateSelection(source); } });
+function closeTextPreview() {
+  previewAbort?.abort();
+  previewAbort = null;
+  const dialog = byId("text-preview");
+  if (dialog.open) dialog.close();
+  byId("preview-file").textContent = "";
+  byId("preview-status").textContent = "";
+  byId("preview-content").textContent = "";
+  byId("preview-content").hidden = true;
+}
+
+async function readPreview(selection, identity, signal) {
+  const response = await fetch(pathURL("/api/download", {...selection,source_identity:identity}), {
+    headers:{Range:`bytes=0-${previewLimit - 1}`}, signal, redirect:"error",
+  });
+  if (response.status === 401) { showLogin(); return null; }
+  const lengthHeader = response.headers.get("Content-Length");
+  const length = Number(lengthHeader);
+  const rangeHeader = response.headers.get("Content-Range");
+  const range = /^bytes 0-(\d+)\/(\d+)$/.exec(rangeHeader || "");
+  const total = range ? Number(range[2]) : length;
+  const validRange = response.status === 206 && range && Number.isSafeInteger(total) &&
+    Number(range[1]) + 1 === length && length > 0 && length === Math.min(total, previewLimit);
+  if (!lengthHeader || !/^\d+$/.test(lengthHeader) || !Number.isSafeInteger(length) || length > previewLimit ||
+      !(validRange || (response.status === 200 && rangeHeader === null)) || !response.body ||
+      ![null,"identity"].includes(response.headers.get("Content-Encoding"))) {
+    throw new Error("파일을 미리 볼 수 없습니다. 연결과 읽기 권한을 확인하세요.");
+  }
+  const bytes = new Uint8Array(length);
+  const reader = response.body.getReader();
+  let received = 0;
+  try {
+    while (true) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      if (received + value.length > length) throw new Error("미리보기 응답이 예상 크기와 다릅니다.");
+      bytes.set(value, received);
+      received += value.length;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  if (received !== length) throw new Error("미리보기 읽기가 중단됐습니다.");
+  const truncated = total > length;
+  const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
+    bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+  let text;
+  try {
+    // A limited prefix may end in the middle of an encoded character.
+    text = new TextDecoder(encoding, {fatal:true}).decode(bytes, {stream:truncated});
+  } catch {
+    throw new Error("UTF-8 또는 BOM이 있는 UTF-16 텍스트만 미리 볼 수 있습니다.");
+  }
+  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text)) throw new Error("이 파일은 텍스트로 미리 볼 수 없습니다.");
+  return {text,truncated};
+}
+
+byId("text-preview").addEventListener("close", () => {
+  if (!byId("text-preview").open) closeTextPreview();
+});
+byId("preview").addEventListener("click", async () => {
+  if (byId("preview").disabled) return;
+  closeTextPreview();
+  const controller = new AbortController();
+  previewAbort = controller;
+  byId("preview-file").textContent = source.selection.path.split("/").at(-1);
+  byId("preview-status").textContent = "파일 내용을 읽는 중입니다.";
+  byId("text-preview").showModal();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const result = await readPreview(source.selection, source.identity, controller.signal);
+    if (!result || previewAbort !== controller || !byId("text-preview").open) return;
+    byId("preview-content").textContent = result.text;
+    byId("preview-content").hidden = !result.text;
+    byId("preview-status").textContent = result.truncated ? "앞부분 64 KiB만 표시합니다." : result.text ? "" : "빈 파일입니다.";
+  } catch (error) {
+    if (previewAbort === controller && byId("text-preview").open) {
+      byId("preview-status").textContent = controller.signal.aborted ? "파일을 읽는 시간이 초과됐습니다." : error.message;
+    }
+  } finally {
+    controller.abort();
+    clearTimeout(timeout);
+    if (previewAbort === controller) previewAbort = null;
+  }
+});
 byId("download").addEventListener("click", () => {
   if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
   const link = document.createElement("a");

@@ -43,6 +43,8 @@ Python3.10+, Node.js24+ and Chrome are needed. Use absolute browser paths. On Wi
 
 Other portable scripts cover uploads, folder trees and downloads. Read their CLI usage before running. Do not run scripts from an issue against your real NAS.
 
+With Chrome enabled, `tests/download_smoke.py` also opens local and remote text previews. It checks the 64 KiB limit, literal rendering, UTF-16 with a byte-order mark, binary and empty files, clearing the contents on close, and the preview dialog at 390 pixels wide.
+
 The folder-readiness option checks an actual writable target, requests a legacy-format listing with the readiness field omitted, and confirms browsing still works while destination actions remain disabled. Other denial states use DOM-only fixtures. Separate Linux tests exercise actual permission failures and a read-only container filesystem; neither is a test of the Synology ACL enforcement module.
 
 ## Observed scope
