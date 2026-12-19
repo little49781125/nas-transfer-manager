@@ -23,6 +23,10 @@ NAS Transfer Manager is an independent, Docker-oriented web file manager for dir
 
 The core uses Go, SQLite and browser JavaScript. It does not require a DSM host agent or a Docker socket inside the application.
 
+## Download the developer preview
+
+The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a Linux amd64 Docker image, a checksum, and English and Korean quick-start guides. To try it without a Go toolchain, verify the ZIP, extract it, and open `START-HERE.md`.
+
 ## Try it locally
 
 Use synthetic data first. Go **1.26 or newer** is required.

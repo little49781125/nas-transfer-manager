@@ -10,6 +10,10 @@
 
 텍스트 파일 하나를 선택한 뒤 **텍스트 미리보기**를 누르면 다운로드 없이 앞부분 64 KiB를 확인할 수 있습니다. UTF-8과 BOM이 있는 UTF-16을 지원합니다.
 
+## 다운로드
+
+[v0.1.0-alpha 개발 프리뷰](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha)에서 Linux amd64 Docker 이미지와 체크섬을 받을 수 있습니다. Go 없이 PC에서 먼저 시험하려면 ZIP의 체크섬을 확인하고, 압축을 푼 뒤 `START-HERE.ko.md`를 여세요.
+
 ## 사용해 보기
 
 Go1.26 이상이 설치된 Windows 또는 Linux PC에서 시험할 수 있습니다. 실제 NAS 파일을 연결하기 전에 합성 파일로 만든 두 로컬 NAS를 먼저 확인하세요.
