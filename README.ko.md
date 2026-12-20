@@ -12,6 +12,8 @@
 
 [v0.1.0-alpha 개발 프리뷰](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha)에서 Linux amd64 Docker 이미지와 체크섬을 받을 수 있습니다. Go 없이 PC에서 먼저 시험하려면 ZIP의 체크섬을 확인하고, 압축을 푼 뒤 `START-HERE.ko.md`를 여세요.
 
+이 프리뷰는 이전 버전이라 텍스트 미리보기가 남아 있으며, 현재 개발 중인 화면 개선은 포함하지 않습니다.
+
 ## 사용해 보기
 
 Go1.26 이상이 설치된 Windows 또는 Linux PC에서 시험할 수 있습니다. 실제 NAS 파일을 연결하기 전에 합성 파일로 만든 두 로컬 NAS를 먼저 확인하세요.

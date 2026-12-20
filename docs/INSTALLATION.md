@@ -16,7 +16,7 @@ On Windows use `scripts/run-local.ps1`; on Linux use `sh scripts/run-local.sh`. 
 
 ## Docker developer installation
 
-The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
+The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. This older preview still includes text preview and does not contain the current UI changes. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
 
 ```sh
 docker build -t ntm:local .

@@ -827,20 +827,40 @@ try {
     await until(() => evaluate("window.copiedIdentity === document.querySelector('#local-identity').value && document.querySelector('#notice').textContent.includes('복사했습니다')"));
     await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('denied')}}});document.querySelector('#copy-identity').click()");
     await until(() => evaluate("document.activeElement === document.querySelector('#local-identity') && document.querySelector('#local-identity').selectionEnd === document.querySelector('#local-identity').value.length"));
-    const registerFromUI = async () => {
-    await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>{throw new Error('denied')}}});document.querySelector('#paste-peer').click()");
+    await until(() => evaluate("document.activeElement === document.querySelector('#peer-identity') && document.querySelector('#pair-preview').textContent.includes('직접')"));
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=> 'x'.repeat(16385)}});document.querySelector('#paste-peer').click()");
+    await until(() => evaluate("document.querySelector('#pair-preview').textContent.includes('너무 깁니다') && document.querySelector('#register-peer').disabled"));
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:()=>new Promise(resolve=>window.resolvePeerClipboard=resolve)}});document.querySelector('#paste-peer').click()");
+    await until(() => evaluate("typeof window.resolvePeerClipboard === 'function'"));
+    await evaluate("document.querySelector('#peer-identity').value='직접 입력';document.querySelector('#peer-identity').dispatchEvent(new Event('input',{bubbles:true}));window.resolvePeerClipboard('이전 내용')");
+    await setTimeout(100);
+    if (!(await evaluate("document.querySelector('#peer-identity').value === '직접 입력' && document.querySelector('#register-peer').disabled"))) throw new Error("A stale clipboard response replaced newer input.");
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>" + JSON.stringify(JSON.stringify(options.pairIdentity)) + "}});document.querySelector('#paste-peer').click()");
+    await until(() => evaluate("document.querySelector('#peer-identity').value.includes('demo-b') && !document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"));
+    const registerFromUI = async (preloaded = false) => {
+    if (!preloaded) await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
       ";document.querySelector('#peer-identity').dispatchEvent(new Event('input', {bubbles:true}))");
     if (!(await evaluate("document.querySelector('#register-peer').disabled && !document.querySelector('#confirm-peer').disabled"))) throw new Error("Fingerprint confirmation gate was missing.");
     await evaluate("document.querySelector('#confirm-peer').click();document.querySelector('#register-peer').click()");
     await until(() => evaluate("Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state === 'connected'"));
     };
-    await registerFromUI();
+    await registerFromUI(true);
     await evaluate("document.querySelector('#connection-list .remove-peer').click()");
     if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent === '지문 확인 후 해제'"))) throw new Error("Peer removal confirmation was missing.");
     await evaluate("document.querySelector('#connection-list .remove-peer').click()");
     await until(() => evaluate("!Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && !document.querySelector('#connection-list li[data-node=demo-b]')"));
     await registerFromUI();
-    console.log(JSON.stringify({browser:"Chrome headless",registrationFromUI:true, fingerprintConfirmationRequired:true,removalAndReregistrationFromUI:true,authenticatedPeerConnected:true}));
+    await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await until(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth"));
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:()=>new Promise(resolve=>window.resolveLogoutClipboard=resolve)}});document.querySelector('#paste-peer').click()");
+    await until(()=>evaluate("typeof window.resolveLogoutClipboard === 'function'"));
+    await evaluate("document.querySelector('#logout').click()");
+    await until(()=>evaluate("document.querySelector('#workspace').hidden && document.querySelector('#peer-identity').value === '' && document.querySelector('#register-peer').disabled"));
+    await evaluate("window.resolveLogoutClipboard('오래된 연결 정보')");
+    await setTimeout(100);
+    if (!(await evaluate("document.querySelector('#peer-identity').value === '' && document.querySelector('#register-peer').disabled"))) throw new Error("Clipboard response repopulated the logged-out form.");
+    console.log(JSON.stringify({browser:"Chrome headless",registrationFromUI:true, clipboardPasteAndFallback:true, staleClipboardIgnored:true, oversizeClipboardRejected:true, mobileWidth:390, clearOnLogout:true, fingerprintConfirmationRequired:true,removalAndReregistrationFromUI:true,authenticatedPeerConnected:true}));
   } else {
   await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");

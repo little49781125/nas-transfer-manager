@@ -20,6 +20,7 @@ let folderPending = false;
 let folderTarget = null;
 let pairIdentity = null;
 let pairingPending = false;
+let pasteGeneration = 0;
 let settingsToken = 0;
 let discoveryToken = 0;
 let discoveryEnabled = false;
@@ -115,7 +116,13 @@ function showLogin() {
   byId("discovery-message").textContent = "";
   ++discoveryToken;
   byId("connection-settings").hidden = true;
-  ++settingsToken;
+  ++settingsToken; ++pasteGeneration;
+  pairIdentity = null;
+  byId("peer-identity").value = "";
+  byId("confirm-peer").checked = false;
+  byId("confirm-peer").disabled = true;
+  byId("register-peer").disabled = true;
+  byId("pair-preview").textContent = "";
 }
 
 function element(tag, text, className) {
@@ -1004,6 +1011,7 @@ async function loadConnectionSettings() {
 byId("connections").addEventListener("click", () => {
   const panel = byId("connection-settings");
   panel.hidden = !panel.hidden;
+  ++pasteGeneration;
   if (!panel.hidden) loadConnectionSettings(); else ++settingsToken;
 });
 byId("swap-panes").addEventListener("click", async () => {
@@ -1029,7 +1037,33 @@ byId("copy-identity").addEventListener("click", async () => {
     notice.textContent = "선택한 연결 정보를 복사하세요.";
   }
 });
+byId("paste-peer").addEventListener("click", async () => {
+  if (!active || pairingPending || byId("connection-settings").hidden) return;
+  const generation = ++pasteGeneration, epoch = loginEpoch;
+  const field = byId("peer-identity");
+  byId("confirm-peer").checked = false;
+  byId("register-peer").disabled = true;
+  try {
+    if (!navigator.clipboard?.readText) throw new Error("clipboard unavailable");
+    const value = await navigator.clipboard.readText();
+    if (!active || epoch !== loginEpoch || generation !== pasteGeneration || pairingPending || byId("connection-settings").hidden) return;
+    if (value.length > field.maxLength) {
+      field.value = "";
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+      byId("pair-preview").textContent = "연결 정보가 너무 깁니다.";
+    } else {
+      field.value = value;
+      field.dispatchEvent(new Event("input", {bubbles:true}));
+    }
+    field.focus();
+  } catch {
+    if (!active || epoch !== loginEpoch || generation !== pasteGeneration || pairingPending || byId("connection-settings").hidden) return;
+    byId("pair-preview").textContent = "연결 정보를 직접 붙여넣으세요.";
+    field.focus();
+  }
+});
 byId("peer-identity").addEventListener("input", () => {
+  ++pasteGeneration;
   pairIdentity = null;
   byId("confirm-peer").checked = false;
   byId("confirm-peer").disabled = true;
@@ -1051,6 +1085,7 @@ byId("pair-form").addEventListener("submit", async event => {
   if (pairingPending || !pairIdentity || !byId("confirm-peer").checked) return;
   const identity = pairIdentity;
   pairingPending = true;
+  byId("paste-peer").disabled = true;
   byId("register-peer").disabled = true;
   try {
     await api("/api/peers", { identity, confirmed_fingerprint: identity.fingerprint });
@@ -1066,6 +1101,7 @@ byId("pair-form").addEventListener("submit", async event => {
     notice.textContent = error.message;
   } finally {
     pairingPending = false;
+    byId("paste-peer").disabled = false;
     byId("register-peer").disabled = !pairIdentity || !byId("confirm-peer").checked;
   }
 });
