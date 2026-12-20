@@ -618,6 +618,13 @@ try {
     if (!(await evaluate("source.selected.size===source.visibleEntries.length && source.selected.size>0"))) throw new Error("Ctrl+A did not select the visible files.");
     await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     if (!(await evaluate("source.selected.size===0"))) throw new Error("Escape did not clear the file selection.");
+    await evaluate("window.keyboardRows=[...document.querySelectorAll('#source .row')];keyboardRows[0].focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true,cancelable:true}))");
+    if (!(await evaluate("document.activeElement===keyboardRows[1] && source.selected.size===1 && source.selected.has(keyboardRows[1].closest('li').dataset.path)"))) throw new Error("Arrow navigation did not focus and select the next item.");
+    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true,cancelable:true}))");
+    if (!(await evaluate("source.selected.size===0"))) throw new Error("Space did not toggle the focused item.");
+    await evaluate("keyboardRows[0].focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'End',bubbles:true,cancelable:true}))");
+    if (!(await evaluate("document.activeElement===keyboardRows.at(-1) && source.selected.size===1"))) throw new Error("End did not select the last visible item.");
+    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     if (!(await evaluate("(()=>{const input=document.querySelector('#source .file-filter');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented && source.selected.size===0})()"))) throw new Error("Ctrl+A interfered with text editing.");
     await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
     if (!(await evaluate("source.sort.value==='size' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') && target.sort.value==='name'"))) throw new Error("Descending size sorting or pane independence failed.");

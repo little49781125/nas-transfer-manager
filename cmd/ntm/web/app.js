@@ -1258,14 +1258,32 @@ for (const panel of [source, target]) {
     if (panel.list.scrollHeight - panel.list.scrollTop - panel.list.clientHeight <= 120) void moreFiles(panel);
   }, {passive:true});
   panel.list.addEventListener("keydown", event => {
-    if (panel !== source || !active || copyPending || event.altKey || event.shiftKey) return;
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+    if (!active || copyPending || event.altKey || event.shiftKey) return;
+    if (panel === source && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
       event.preventDefault();
       if (!byId("select-visible").disabled) byId("select-visible").click();
       else if (source.visibleEntries.length > selectionLimit) notice.textContent = "한 번에 100개까지 선택할 수 있습니다.";
-    } else if (!event.ctrlKey && !event.metaKey && event.key === "Escape" && source.selected.size) {
+    } else if (panel === source && !event.ctrlKey && !event.metaKey && event.key === "Escape" && source.selected.size) {
       event.preventDefault();
       byId("clear-selection").click();
+    } else if (!event.ctrlKey && !event.metaKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
+      const rows = [...panel.list.querySelectorAll("li[data-path] .row:not(:disabled)")];
+      const row = event.target.closest("li[data-path]")?.querySelector(".row");
+      const index = rows.indexOf(row);
+      if (index < 0) return;
+      const next = event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 :
+        Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowUp" ? -1 : 1)));
+      event.preventDefault();
+      rows[next].focus();
+      if (panel === source) {
+        const path = rows[next].closest("li").dataset.path;
+        const item = panel.visibleEntries.find(entry => entry.selection.path === path);
+        if (item) selectEntry(panel, item, "single");
+      }
+    } else if (panel === source && !event.ctrlKey && !event.metaKey && event.key === " " && event.target.classList.contains("row")) {
+      const path = event.target.closest("li[data-path]")?.dataset.path;
+      const item = panel.visibleEntries.find(entry => entry.selection.path === path);
+      if (item) { event.preventDefault(); selectEntry(panel, item, "toggle"); }
     }
   });
   panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));
