@@ -70,17 +70,20 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
             # The reverse direction uses the same engine, with one pacer over
             # multiple small files. Existing destinations must remain intact.
             folder=root/'demo-b'/'fixtures'/'rate-folder';folder.mkdir()
-            for i in range(8):(folder/f'{i}.bin').write_bytes(bytes([i])*131072)
+            for i in range(32):(folder/f'{i}.bin').write_bytes(bytes([i])*131072)
             api=BrowserAPI(f'https://127.0.0.1:{ports[0]}',root/'demo-ca.pem');api.login(info['password'])
             started=time.monotonic()
             job=api.request('/api/jobs',{'source':{'node':'demo-b','share':'fixtures','path':'rate-folder'},
                             'target_node':'demo-a','target_share':'received','directory':True,'max_bytes_per_second':1<<20})
+            folder_rates=[]
             def completed():
                 item=next(row for row in api.get('/api/jobs',node='demo-a') if row['spec']['id']==job['spec']['id'])
                 if item['state']=='failed':raise AssertionError(item)
+                if item['state']=='running' and item['bytes_per_second']>0 and (not folder_rates or folder_rates[-1]!=item['bytes_per_second']):
+                    folder_rates.append(item['bytes_per_second'])
                 return item if item['state']=='complete' else None
             final=wait_for(completed,15);folder_seconds=time.monotonic()-started
-            assert folder_seconds>=1.0 and final['tree']['verified']==8
+            assert folder_seconds>=4.0 and final['tree']['verified']==32 and folder_rates
             folder_hashes={}
             for file in folder.iterdir():
                 digest=hash_file(file)
@@ -102,7 +105,7 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
                 proof_api.request('/api/logout',{})
             summary={'native_nodes':2,'browser_pause':paused,'browser_resume':resumed,'file_bytes':source.stat().st_size,
                      'independent_sha256':source_hash,'remaining_bytes':remaining,'resume_minimum_seconds':remaining/(1<<20),
-                     'folder_reverse_bytes':1<<20,'folder_reverse_seconds':folder_seconds,'folder_hashes':folder_hashes,
+                     'folder_reverse_bytes':4<<20,'folder_reverse_seconds':folder_seconds,'folder_rates':folder_rates,'folder_hashes':folder_hashes,
                      'sqlite_integrity':'ok','both_nodes_restarted':True,'modification_time_preserved':True,
                      'existing_targets_preserved':True,'nas_connection':False}
             if receipt_proofs:summary.update(receiver_checksum_persisted_after_completed_restart=True,

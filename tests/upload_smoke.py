@@ -66,11 +66,15 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             job_id=item["spec"]["id"]
             send_chunk(api,"demo-b",job_id,0,b"x",status=403,origin="https://wrong.invalid")
             send_chunk(api,"demo-b",job_id,0,b"x"*(CHUNK+1),status=413)
+            # The displayed rate must include time spent receiving the next
+            # chunk, rather than measuring the local disk write alone.
+            time.sleep(1.1)
             with pc.open("rb") as source:
                 for offset in range(0,5*CHUNK,CHUNK):
                     data=source.read(CHUNK)
                     item=send_chunk(api,"demo-b",job_id,offset,data)
                     assert item["bytes"]==offset+len(data)
+                    if offset==0: assert 0 < item["bytes_per_second"] <= CHUNK / 1.0
             paused=item["bytes"]
             assert paused==5*CHUNK
             destination=root/"demo-b"/"received"/"archive"/begin["name"]
