@@ -31,9 +31,6 @@ let copyPlan = null;
 let copyRecovery = null;
 let copyAbort = null;
 let loginEpoch = 0;
-let previewAbort = null;
-const previewLimit = 64 * 1024;
-const textPreviewExtension = /\.(?:txt|log|md|csv|tsv|json|xml|ya?ml|ini|conf)$/i;
 const selectionLimit = 100;
 
 function clearPasswordForm() {
@@ -48,7 +45,7 @@ function pane(id) {
     entries: null, truncated: false, filter: root.querySelector(".file-filter"), sort: root.querySelector(".file-sort"),
     searchInfo: null, searchAbort: null,
     cursor: "", listingVersion: "", pageLoading: false, pageError: "", skipped: 0, destinationState: "unverified",
-    selected: new Map(), visibleEntries: [], anchor: null,
+    selected: new Map(), visibleEntries: [], anchor: null, history: [], historyIndex: -1,
   };
 }
 const source = pane("source");
@@ -73,7 +70,6 @@ async function api(route, payload, signal, headers = {}) {
 }
 
 function showLogin() {
-  closeTextPreview();
   active = false;
   ++loginEpoch;
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
@@ -82,11 +78,12 @@ function showLogin() {
   byId("jobs-message").textContent = ""; updateJobControls();
   copyAbort?.abort(); clearCopyPlan(); clearCopyRecovery();
   byId("file-details").textContent = "";
-  byId("selection-summary").textContent = "선택 0개 · 한 번에 최대 " + selectionLimit + "개";
+  byId("selection-summary").textContent = "선택 0개";
   byId("jobs").replaceChildren();
   for (const panel of [source,target]) {
     panel.searchAbort?.abort(); panel.searchAbort = null; ++panel.token;
     panel.entries = null; panel.searchInfo = null; panel.selection = null; panel.identity = "";
+    panel.history = []; panel.historyIndex = -1; updateHistoryButtons(panel);
     resetPages(panel);
     panel.selected.clear(); panel.visibleEntries = []; panel.anchor = null;
     panel.list.replaceChildren(); panel.root.querySelector(".list-status").textContent = "";
@@ -136,6 +133,50 @@ function shareLabel(share) {
   return share.name && share.name !== share.id ? share.name : ({fixtures:"연습용 파일",received:"받은 파일"})[share.id] || share.id;
 }
 
+function updateHistoryButtons(panel) {
+  panel.root.querySelector(".history-back").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex <= 0;
+  panel.root.querySelector(".history-forward").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex < 0 || panel.historyIndex >= panel.history.length - 1;
+}
+
+function recordLocation(panel) {
+  if (!panel.node.value || !panel.share.value) { updateHistoryButtons(panel); return; }
+  const location = {node: panel.node.value, share: panel.share.value, path: panel.path};
+  const current = panel.history[panel.historyIndex];
+  if (!current || current.node !== location.node || current.share !== location.share || current.path !== location.path) {
+    panel.history.splice(panel.historyIndex + 1);
+    panel.history.push(location);
+    if (panel.history.length > 100) panel.history.shift();
+    panel.historyIndex = panel.history.length - 1;
+  }
+  updateHistoryButtons(panel);
+}
+
+async function travelHistory(panel, delta) {
+  if (!active || copyPending || panel === target && uploadPending) return;
+  const index = panel.historyIndex + delta;
+  const location = panel.history[index];
+  if (!location) return;
+  if (![...panel.node.options].some(option => option.value === location.node)) {
+    notice.textContent = "이전 서버에 연결할 수 없습니다.";
+    return;
+  }
+  if (panel.node.value === location.node && ![...panel.share.options].some(option => option.value === location.share)) {
+    notice.textContent = "이전 공유 폴더에 연결할 수 없습니다.";
+    return;
+  }
+  panel.historyIndex = index;
+  updateHistoryButtons(panel);
+  panel.filter.value = "";
+  if (panel.node.value !== location.node) {
+    panel.node.value = location.node;
+    await loadShares(panel, location);
+  } else {
+    panel.share.value = location.share;
+    panel.path = location.path;
+    await listFiles(panel);
+  }
+}
+
 function navigateFolder(panel, path) {
   if (!active || copyPending || panel === target && uploadPending) return;
   panel.path = path;
@@ -183,8 +224,7 @@ function updateCopy() {
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
   byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
-  byId("preview").disabled = byId("download").disabled || !textPreviewExtension.test(source.selection?.path || "");
-  copyButton.textContent = source.selected.size > 1 ? "③ 선택한 " + source.selected.size + "개를 여기에 복사" : "③ 여기에 복사";
+  copyButton.textContent = source.selected.size > 1 ? "선택한 " + source.selected.size + "개를 여기에 복사" : "여기에 복사";
   const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
     (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
   const destinationMessages = {
@@ -211,20 +251,20 @@ function updateCopy() {
   byId("select-visible").disabled = !active || copyPending || source.entries === null || source.visibleEntries.length === 0 || source.visibleEntries.length > selectionLimit;
   byId("clear-selection").disabled = copyPending || source.selected.size === 0;
   byId("copy-rate").disabled = !active || copyPending;
-  for (const panel of [source,target]) updatePageControls(panel);
+  for (const panel of [source,target]) { updatePageControls(panel); updateHistoryButtons(panel); }
 }
 
 function size(bytes) {
   if (bytes < 1024) return bytes + " B";
   const unit = bytes < 1024 ** 2 ? 1024 : bytes < 1024 ** 3 ? 1024 ** 2 : 1024 ** 3;
-  return (bytes / unit).toFixed(1) + ({1024: " KiB", 1048576: " MiB", 1073741824: " GiB"}[unit]);
+  return (bytes / unit).toFixed(1) + ({1024: " KB", 1048576: " MB", 1073741824: " GB"}[unit]);
 }
 
 function clearFileSelection(panel) {
   panel.selection = null;
   panel.selected.clear(); panel.anchor = null;
   clearCopyPlan();
-  if (panel === source) byId("selection-summary").textContent = "선택 0개 · 한 번에 최대 " + selectionLimit + "개";
+  if (panel === source) byId("selection-summary").textContent = "선택 0개";
   if (panel === source) byId("file-details").textContent = "";
   updateCopy();
 }
@@ -247,7 +287,7 @@ function updateSelection(panel) {
   clearCopyPlan();
   if (panel === source) {
     const folders = chosen.filter(item=>item.selection.directory).length;
-    byId("selection-summary").textContent = "선택 " + chosen.length + "개 · 한 번에 최대 " + selectionLimit + "개";
+    byId("selection-summary").textContent = "선택 " + chosen.length + "개";
     byId("file-details").textContent = chosen.length > 1 ? "파일 " + (chosen.length-folders) + "개 · 폴더 " + folders + "개 선택" : chosen.length ? chosen[0].detail : "";
   }
   updateCopy();
@@ -304,7 +344,7 @@ function renderFiles(panel, preserveSelection = false) {
       row.dataset.path = relative;
       const date = entry.modified_at ? new Date(entry.modified_at) : null;
       const item = {selection:{node:panel.node.value,share:panel.share.value,path:relative,...(entry.dir ? {directory:true} : {})},
-        detail:label + " · " + (entry.dir ? "하위 파일·빈 폴더 포함 복사" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label};
+        detail:label + " · " + (entry.dir ? "폴더" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label};
       panel.visibleEntries.push(item);
       if (panel === source) {
         const checkbox = document.createElement("input");
@@ -329,14 +369,6 @@ function renderFiles(panel, preserveSelection = false) {
         }
       });
       row.append(button);
-      if (entry.dir && panel === source) {
-        const select = element("button", "복사 선택", "quiet select-folder");
-        select.setAttribute("aria-label", label + " 폴더 복사 선택");
-        select.addEventListener("click", () => {
-          selectEntry(panel,item,"single");
-        });
-        row.append(select);
-      }
       return row;
   });
   if (!rows.length) rows.push(element("li", query ? "이름이 일치하는 항목이 없습니다." : panel.searchInfo ? "검색된 항목이 없습니다." : "표시할 파일이 없습니다.", "empty"));
@@ -415,6 +447,7 @@ async function nodeViewIdentity(node, signal) {
 }
 
 async function listFiles(panel) {
+  recordLocation(panel);
   panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
   panel.root.querySelector(".search-form").hidden = true;
   const token = ++panel.token;
@@ -484,7 +517,7 @@ async function searchFiles(panel, query) {
   }
 }
 
-async function loadShares(panel) {
+async function loadShares(panel, historyLocation = null) {
   panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
   panel.root.querySelector(".search-form").hidden = true;
   const token = ++panel.token;
@@ -494,6 +527,7 @@ async function loadShares(panel) {
   panel.path = ".";
   clearFileSelection(panel);
   setOptions(panel.share, []);
+  panel.root.querySelector(".share-shortcuts").replaceChildren();
   panel.list.replaceChildren(element("li", "공유 폴더를 불러오는 중입니다.", "empty"));
   updateCopy();
   try {
@@ -501,7 +535,19 @@ async function loadShares(panel) {
     if (token !== panel.token || !active) return;
     setOptions(panel.share, data.map(share => ({ id: share.id, writable: share.writable,
       label: shareLabel(share) + (share.writable ? "" : " · 보기만 가능") })));
-    if (panel === target) {
+    if (historyLocation) {
+      if (!data.some(share => share.id === historyLocation.share)) {
+        panel.share.value = "";
+        panel.path = historyLocation.path;
+        panel.root.querySelector(".path").textContent = "/" + (panel.path === "." ? "" : panel.path);
+        showFolderLocation(panel);
+        panel.list.replaceChildren(element("li", "이전 공유 폴더에 연결할 수 없습니다.", "error"));
+        updateCopy();
+        return;
+      }
+      panel.share.value = historyLocation.share;
+      panel.path = historyLocation.path;
+    } else if (panel === target) {
       const writable = data.find(share => share.writable);
       if (writable) panel.share.value = writable.id;
     }
@@ -528,7 +574,7 @@ function transferEstimate(job) {
   const total = job.source_meta?.size, done = job.bytes;
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || total < 0 || done < 0 || done > total) return "";
   if (done === total) {
-    return total > 0 || job.tree || /^[a-f0-9]{64}$/.test(job.source_meta?.sha256 || "") ? "데이터 수신 완료 · 무결성 검증·확정 중" : "";
+    return total > 0 || job.tree || /^[a-f0-9]{64}$/.test(job.source_meta?.sha256 || "") ? "파일 확인 중" : "";
   }
   const rate = job.bytes_per_second;
   if (!Number.isFinite(rate) || rate <= 0) return "";
@@ -537,7 +583,7 @@ function transferEstimate(job) {
     seconds >= 86400 ? Math.ceil(seconds / 86400) + "일" :
     seconds >= 3600 ? Math.ceil(seconds / 3600) + "시간" :
     seconds >= 60 ? Math.ceil(seconds / 60) + "분" : Math.max(1, seconds) + "초";
-  return "남은 데이터 전송 약 " + duration + " · 평균 속도 기준, 검증 시간 별도";
+  return "남은 전송 시간 약 " + duration;
 }
 
 function renderJobs() {
@@ -589,7 +635,7 @@ function renderJobs() {
     progress.max = Math.max(1, job.source_meta.size);
     progress.value = job.state === "complete" ? progress.max : job.bytes;
     progress.setAttribute("aria-label", "복사 진행률");
-    const rate = job.bytes_per_second > 0 ? " · " + size(job.bytes_per_second) + "/s" : "";
+    const rate = job.bytes_per_second > 0 ? " · 현재 " + size(job.bytes_per_second) + "/s" : "";
     row.append(heading, element("p", size(job.bytes) + " / " + size(job.source_meta.size) + rate, "job-detail"), progress);
     const estimate = transferEstimate(job);
     if (estimate) row.append(element("p", estimate, "job-detail transfer-estimate"));
@@ -734,7 +780,7 @@ async function openWorkspace() {
   byId("security").hidden = false;
   byId("connections").hidden = false;
   byId("discovery").hidden = false;
-  byId("connected-node").textContent = "현재 열어 둔 NAS: " + nodeLabel(data.local);
+  byId("connected-node").textContent = "현재 서버: " + nodeLabel(data.local);
   setOptions(byId("jobs-node"), [{id:"",label:"모든 NAS"}, ...nodes.map(id => ({id,label:nodeLabel(id)}))]);
   for (const panel of [source, target]) {
     setOptions(panel.node, nodes.map(id => ({ id, label: nodeLabel(id) })));
@@ -803,7 +849,7 @@ function renderDiscoveryResult(result, token) {
             approve.disabled = false;
             connectedID = approved.id;
             await Promise.all([refreshApprovedShares(), loadShares(source), loadShares(target)]);
-            byId("discovery-message").textContent = "읽기 전용 공유를 연결했습니다. 원본 파일은 변경하지 않았습니다.";
+            byId("discovery-message").textContent = "읽기 전용으로 연결했습니다.";
             await openDiscoveredShare(connectedID, token);
           } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
         });
@@ -811,7 +857,7 @@ function renderDiscoveryResult(result, token) {
       }
       return row;
     }));
-    byId("discovery-message").textContent = result.source === "mounted" ? "연결한 폴더를 골라 열어 주세요. DSM에 다시 로그인할 필요가 없습니다." : "공유 " + result.shares.length + "개 확인 · DSM 로그아웃 완료.";
+    byId("discovery-message").textContent = result.source === "mounted" ? "열 폴더를 선택하세요." : "공유 " + result.shares.length + "개 확인 · DSM 로그아웃 완료.";
 }
 
 function enableDiscoveryForm() {
@@ -954,6 +1000,19 @@ byId("connections").addEventListener("click", () => {
   if (!panel.hidden) loadConnectionSettings(); else ++settingsToken;
 });
 byId("check-connections").addEventListener("click", loadConnectionSettings);
+byId("copy-identity").addEventListener("click", async () => {
+  const field = byId("local-identity");
+  if (!field.value) return;
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+    await navigator.clipboard.writeText(field.value);
+    notice.textContent = "연결 정보를 복사했습니다.";
+  } catch {
+    field.focus();
+    field.select();
+    notice.textContent = "선택한 연결 정보를 복사하세요.";
+  }
+});
 byId("peer-identity").addEventListener("input", () => {
   pairIdentity = null;
   byId("confirm-peer").checked = false;
@@ -967,7 +1026,7 @@ byId("peer-identity").addEventListener("input", () => {
     byId("pair-preview").textContent = identity.id + " · " + identity.origin + " · SHA-256 " + identity.fingerprint;
     byId("confirm-peer").disabled = false;
   } catch {
-    byId("pair-preview").textContent = "상대 서버의 공개 등록 정보를 모두 붙여넣으세요.";
+    byId("pair-preview").textContent = "다른 서버의 연결 정보를 붙여넣으세요.";
   }
 });
 byId("confirm-peer").addEventListener("change", () => { byId("register-peer").disabled = pairingPending || !pairIdentity || !byId("confirm-peer").checked; });
@@ -1009,6 +1068,14 @@ for (const panel of [source, target]) {
   panel.sort.addEventListener("change", () => renderFiles(panel));
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
+  panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));
+  panel.root.querySelector(".history-forward").addEventListener("click", () => travelHistory(panel,1));
+  panel.root.addEventListener("keydown", event => {
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+      event.preventDefault();
+      void travelHistory(panel, event.key === "ArrowLeft" ? -1 : 1);
+    }
+  });
   panel.node.addEventListener("change", () => loadShares(panel));
   panel.share.addEventListener("change", () => navigateFolder(panel,"."));
   panel.root.querySelector(".up").addEventListener("click", () => {
@@ -1204,91 +1271,6 @@ byId("select-visible").addEventListener("click",()=>{
   source.anchor = null; updateSelection(source);
 });
 byId("clear-selection").addEventListener("click",()=>{ if (!copyPending) { clearFileSelection(source); updateSelection(source); } });
-function closeTextPreview() {
-  previewAbort?.abort();
-  previewAbort = null;
-  const dialog = byId("text-preview");
-  if (dialog.open) dialog.close();
-  byId("preview-file").textContent = "";
-  byId("preview-status").textContent = "";
-  byId("preview-content").textContent = "";
-  byId("preview-content").hidden = true;
-}
-
-async function readPreview(selection, identity, signal) {
-  const response = await fetch(pathURL("/api/download", {...selection,source_identity:identity}), {
-    headers:{Range:`bytes=0-${previewLimit - 1}`}, signal, redirect:"error",
-  });
-  if (response.status === 401) { showLogin(); return null; }
-  const lengthHeader = response.headers.get("Content-Length");
-  const length = Number(lengthHeader);
-  const rangeHeader = response.headers.get("Content-Range");
-  const range = /^bytes 0-(\d+)\/(\d+)$/.exec(rangeHeader || "");
-  const total = range ? Number(range[2]) : length;
-  const validRange = response.status === 206 && range && Number.isSafeInteger(total) &&
-    Number(range[1]) + 1 === length && length > 0 && length === Math.min(total, previewLimit);
-  if (!lengthHeader || !/^\d+$/.test(lengthHeader) || !Number.isSafeInteger(length) || length > previewLimit ||
-      !(validRange || (response.status === 200 && rangeHeader === null)) || !response.body ||
-      ![null,"identity"].includes(response.headers.get("Content-Encoding"))) {
-    throw new Error("파일을 미리 볼 수 없습니다. 연결과 읽기 권한을 확인하세요.");
-  }
-  const bytes = new Uint8Array(length);
-  const reader = response.body.getReader();
-  let received = 0;
-  try {
-    while (true) {
-      const {value,done} = await reader.read();
-      if (done) break;
-      if (received + value.length > length) throw new Error("미리보기 응답이 예상 크기와 다릅니다.");
-      bytes.set(value, received);
-      received += value.length;
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  if (received !== length) throw new Error("미리보기 읽기가 중단됐습니다.");
-  const truncated = total > length;
-  const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
-    bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
-  let text;
-  try {
-    // A limited prefix may end in the middle of an encoded character.
-    text = new TextDecoder(encoding, {fatal:true}).decode(bytes, {stream:truncated});
-  } catch {
-    throw new Error("UTF-8 또는 BOM이 있는 UTF-16 텍스트만 미리 볼 수 있습니다.");
-  }
-  if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(text)) throw new Error("이 파일은 텍스트로 미리 볼 수 없습니다.");
-  return {text,truncated};
-}
-
-byId("text-preview").addEventListener("close", () => {
-  if (!byId("text-preview").open) closeTextPreview();
-});
-byId("preview").addEventListener("click", async () => {
-  if (byId("preview").disabled) return;
-  closeTextPreview();
-  const controller = new AbortController();
-  previewAbort = controller;
-  byId("preview-file").textContent = source.selection.path.split("/").at(-1);
-  byId("preview-status").textContent = "파일 내용을 읽는 중입니다.";
-  byId("text-preview").showModal();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const result = await readPreview(source.selection, source.identity, controller.signal);
-    if (!result || previewAbort !== controller || !byId("text-preview").open) return;
-    byId("preview-content").textContent = result.text;
-    byId("preview-content").hidden = !result.text;
-    byId("preview-status").textContent = result.truncated ? "앞부분 64 KiB만 표시합니다." : result.text ? "" : "빈 파일입니다.";
-  } catch (error) {
-    if (previewAbort === controller && byId("text-preview").open) {
-      byId("preview-status").textContent = controller.signal.aborted ? "파일을 읽는 시간이 초과됐습니다." : error.message;
-    }
-  } finally {
-    controller.abort();
-    clearTimeout(timeout);
-    if (previewAbort === controller) previewAbort = null;
-  }
-});
 byId("download").addEventListener("click", () => {
   if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
   const link = document.createElement("a");
@@ -1340,7 +1322,7 @@ byId("upload-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!active || uploadPending || byId("upload-start").disabled) return;
   const file = byId("upload-file").files[0];
-  if (!file || !Number.isSafeInteger(file.size) || file.size > 64 * 1024 ** 3) { byId("upload-status").textContent = "파일 크기는 최대 64 GiB입니다."; return; }
+  if (!file || !Number.isSafeInteger(file.size) || file.size > 64 * 1024 ** 3) { byId("upload-status").textContent = "파일 크기는 최대 64 GB입니다."; return; }
   const destination = {node:target.node.value,share:target.share.value,path:target.path,
     name:byId("upload-rename").checked ? byId("upload-name").value : file.name,receiverIdentity:target.identity};
   if (!destination.name.trim()) { byId("upload-status").textContent = "다른 이름으로 저장하려면 새 파일 이름을 입력하세요."; return; }

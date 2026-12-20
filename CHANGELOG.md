@@ -2,6 +2,8 @@
 
 ## Unreleased developer preview
 
+- Simplify the file browser and add independent back/forward navigation across folders, shares and servers. Remove the text-preview UI; file previews and archives are outside the current scope.
+- Show recent copy speed and the estimated remaining transfer time.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
 - Active copies save recent progress so an unexpected receiver restart can display it while the job waits for the user to resume. The resumed copy verifies its stored chunks before continuing.
@@ -9,7 +11,6 @@
 - Independent receiver SHA-256 receipts for new file copies; preserve old completion records without inventing a missing receiver hash.
 - Read-only destination-folder readiness checks and clearer disabled copy/upload/folder actions when safety or permissions cannot be confirmed.
 - Korean UI with source/destination panes, folder shortcuts, multi-selection and verification details.
-- Read a bounded plain-text preview of a selected local or remote file in the browser.
 - Initial public contributor, security, installation and release documentation.
 
 No stable release has been published. General Synology ACL-preserving writes, native macOS support and media/trash/archive features are not completed.

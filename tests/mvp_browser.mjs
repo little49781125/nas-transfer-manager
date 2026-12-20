@@ -238,7 +238,7 @@ try {
       }
       item=await until(async()=> (await jobs()).find(job=>job.spec.name==='rate-file.bin' && job.state==='running' && job.bytes>=1048576));
       await awaited("refreshJobs()");
-      if (options.transferEstimates && !await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('.transfer-estimate')?.textContent.includes('남은 데이터 전송 약')")) throw new Error('Running copy has no payload time estimate.');
+      if (options.transferEstimates && !await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').querySelector('.transfer-estimate')?.textContent.includes('남은 전송 시간 약')")) throw new Error('Running copy has no payload time estimate.');
       if (options.runningScreenshot) {
         await evaluate("[...document.querySelectorAll('#jobs li')].find(row=>row.querySelector('strong')?.textContent==='rate-file.bin').scrollIntoView({block:'center'})");
         const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
@@ -618,52 +618,47 @@ try {
       await until(() => evaluate("Array.from(document.querySelectorAll('#source .row')).some(button => button.title === " + JSON.stringify(name) + ")"));
       await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === " + JSON.stringify(name) + ").click()");
       if (!(await evaluate("!document.querySelector('#download').disabled && document.querySelector('#file-details').textContent.includes('수정')"))) throw new Error("File download or metadata was unavailable.");
-      if (options.textPreview) {
-        await evaluate("document.querySelector('#preview').click()");
-        await until(() => evaluate("document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === " + JSON.stringify(options.downloadExpected[node])));
-        await evaluate("document.querySelector('#text-preview form button').click()");
-        await until(() => evaluate("!document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === ''"));
-      }
       await evaluate("document.querySelector('#download').click()");
       await until(async () => (await readFile(join(options.downloadDirectory,name),"utf8").catch(() => null)) === options.downloadExpected[node]);
     }
-    if (options.textPreview) {
-      await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
-      for (const [name,condition] of [
-        ["preview-long.txt", "content.textContent.startsWith('<b>synthetic text</b>') && content.textContent.length===65536 && !content.querySelector('b') && status.textContent.includes('64 KiB')"],
-        ["preview-binary.log", "content.hidden && status.textContent.includes('텍스트로 미리 볼 수 없습니다')"],
-        ["preview-utf16.txt", "content.textContent==='한글 · UTF-16'"],
-        ["preview-empty.txt", "content.hidden && status.textContent==='빈 파일입니다.'"],
-      ]) {
-        const button = "Array.from(document.querySelectorAll('#source .row')).find(button => button.title === " + JSON.stringify(name) + ")";
-        await until(() => evaluate("Boolean(" + button + ")"));
-        await evaluate(button + ".click();document.querySelector('#preview').click()");
-        await until(() => evaluate("(() => {const content=document.querySelector('#preview-content');const status=document.querySelector('#preview-status');return document.querySelector('#text-preview').open && (" + condition + ");})()"));
-        if (!(await evaluate("(() => {const rect=document.querySelector('#text-preview').getBoundingClientRect();return innerWidth===390 && rect.left>=0 && rect.right<=innerWidth;})()"))) throw new Error("Preview overflowed the mobile viewport.");
-        if (options.screenshot && name === "preview-long.txt") {
-          const captured = await request("Page.captureScreenshot",{format:"png"});
-          await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
-        }
-        await evaluate("document.querySelector('#text-preview form button').click()");
-        await until(() => evaluate("!document.querySelector('#text-preview').open && document.querySelector('#preview-content').textContent === ''"));
-      }
-    }
-    if (options.screenshot && !options.textPreview) {
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-a'"));
+    if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Changing history kept a selected file.");
+    await evaluate("document.querySelector('#source .history-forward').click()");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b'"));
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === 'nested').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested'"));
+    await evaluate("document.querySelector('#source .history-back').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.path === '.'"));
+    await evaluate("document.querySelector('#source .history-forward').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested'"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.path === '.'"));
+    await evaluate("document.querySelector('#source .share').value='received';document.querySelector('#source .share').dispatchEvent(new Event('change'))");
+    await until(() => evaluate("source.entries !== null && source.share.value === 'received' && source.path === '.'"));
+    if (!(await evaluate("document.querySelector('#source .history-forward').disabled"))) throw new Error("A new location did not clear forward history.");
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.share.value === 'fixtures' && source.path === '.'"));
+    await evaluate("document.querySelector('#source .history-forward').click()");
+    await until(() => evaluate("source.entries !== null && source.share.value === 'received'"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.share.value === 'fixtures'"));
+    if (!(await evaluate("target.node.value === 'demo-b' && target.path === '.'"))) throw new Error("History changed the other pane.");
+    if (options.screenshot) {
       const layout = await request("Page.getLayoutMetrics");
       const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
         clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,1400),scale:1}});
       await writeFile(options.screenshot,Buffer.from(captured.data,"base64"));
     }
-    await evaluate("document.querySelector('#source button[aria-label=\"nested 폴더 복사 선택\"]').click()");
+    await evaluate("document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').click()");
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
-    if (options.textPreview && !(await evaluate("document.querySelector('#preview').disabled"))) throw new Error("Folder preview was enabled.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,mobileWidth:390,mobileOverflow:false,textPreviewVerified:Boolean(options.textPreview)}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesAndServers:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.treeMode) {
-    await until(() => evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]')"));
-    await evaluate("document.querySelector('#source button[aria-label=\"gui-tree 폴더 복사 선택\"]').click()");
-    if (!(await evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy').textContent.includes('선택 폴더')"))) throw new Error("Folder selection did not enable copy.");
+    await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
+    await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");
+    if (!(await evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy').textContent.includes('복사')"))) throw new Error("Folder selection did not enable copy.");
     await evaluate("document.querySelector('#copy').click()");
     await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('gui-tree') && row.textContent.includes('파일별 SHA-256 검증 완료'))"));
     await evaluate("document.querySelector('#refresh').click()");
@@ -765,6 +760,10 @@ try {
   } else if (options.pairIdentity) {
     await evaluate("document.querySelector('#connections').click()");
     await until(() => evaluate("document.querySelector('#local-identity').value.includes('demo-a')"));
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{window.copiedIdentity=value}}});document.querySelector('#copy-identity').click()");
+    await until(() => evaluate("window.copiedIdentity === document.querySelector('#local-identity').value && document.querySelector('#notice').textContent.includes('복사했습니다')"));
+    await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('denied')}}});document.querySelector('#copy-identity').click()");
+    await until(() => evaluate("document.activeElement === document.querySelector('#local-identity') && document.querySelector('#local-identity').selectionEnd === document.querySelector('#local-identity').value.length"));
     const registerFromUI = async () => {
     await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
       ";document.querySelector('#peer-identity').dispatchEvent(new Event('input', {bubbles:true}))");
@@ -783,8 +782,22 @@ try {
   await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
   await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
+  await evaluate("document.querySelector('#target .history-back').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
+  await until(() => evaluate("target.entries !== null && target.path === '.' && target.node.value === 'demo-b'"));
+  await evaluate("document.querySelector('#target .history-forward').click()");
+  await until(() => evaluate("target.entries !== null && target.path === 'archive' && target.node.value === 'demo-b'"));
+  await evaluate("document.querySelector('#target .node').value='demo-a';document.querySelector('#target .node').dispatchEvent(new Event('change'))");
+  await until(() => evaluate("target.entries !== null && target.path === '.' && target.node.value === 'demo-a'"));
+  await evaluate("document.querySelector('#target .history-back').click()");
+  await until(() => evaluate("target.entries !== null && target.path === 'archive' && target.node.value === 'demo-b' && target.share.value === 'received'"));
+  await evaluate("document.querySelector('#target .history-forward').click()");
+  await until(() => evaluate("target.entries !== null && target.path === '.' && target.node.value === 'demo-a'"));
+  await evaluate("document.querySelector('#target .history-back').click()");
+  await until(() => evaluate("target.entries !== null && target.path === 'archive' && target.node.value === 'demo-b'"));
+  if (!(await evaluate("source.node.value === 'demo-a' && source.path === '.'"))) throw new Error("History changed the other pane.");
   await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'unsubmitted'; document.querySelector('#target .up').click()");
   await until(() => evaluate("document.querySelector('#target .path').textContent === '/' && document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
+  if (!(await evaluate("document.querySelector('#target .history-forward').disabled"))) throw new Error("A new path did not clear forward history.");
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
   await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
   await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'gui-created'; document.querySelector('#folder-form').requestSubmit()");

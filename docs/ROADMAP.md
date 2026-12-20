@@ -23,6 +23,6 @@ GitHub Issues and pull requests are the work tracker. This page records prioriti
 
 ## Later
 
-Trash/restore, media and document previews, compression, metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. The current file view can preview plain text. Safe moves must preserve originals when deletion safety cannot be proven.
+Trash/restore, metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. File previews and archive creation or extraction are outside the current project scope. Safe moves must preserve originals when deletion safety cannot be proven.
 
 No automatic source deletion, ACL conversion, privileged-container fallback or whole-volume RW exposure is a roadmap shortcut.

@@ -93,3 +93,18 @@ func TestCopyRatePersistsAndJobIdentifierCannotChangeItsLimit(t *testing.T) {
 		t.Fatal("folder child lost parent rate")
 	}
 }
+
+func TestJobListSuppressesStaleSpeed(t *testing.T) {
+	now := time.Now()
+	store := &jobStore{items: map[string]job{
+		"active":  {Rate: 2048, Updated: now},
+		"stalled": {Rate: 4096, Updated: now.Add(-4 * time.Second)},
+	}}
+	items := store.list()
+	if len(items) != 2 || items[0].Rate != 2048 || items[1].Rate != 0 {
+		t.Fatalf("unexpected displayed speeds: %+v", items)
+	}
+	if store.items["stalled"].Rate != 4096 {
+		t.Fatal("listing changed the persisted job state")
+	}
+}
