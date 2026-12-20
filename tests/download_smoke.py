@@ -43,6 +43,13 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             for index in range(510):
                 (large / f"item-{index:04}.txt").touch()
             (root / "demo-a" / "fixtures" / ("long-name-" + "a" * 100 + ".txt")).touch()
+            for name in ("drag-root.txt", "drag-folder.txt", "drag-existing.txt", "drag-mouse.txt"):
+                (root / "demo-a" / "fixtures" / name).write_bytes(("synthetic source " + name).encode())
+            (root / "demo-b" / "fixtures" / "drag-reverse.txt").write_bytes(b"synthetic reverse drag")
+            tree = root / "demo-a" / "fixtures" / "drag-tree"
+            tree.mkdir()
+            (tree / "child.txt").write_bytes(b"synthetic folder copy")
+            (root / "demo-b" / "received" / "drag-existing.txt").write_bytes(b"preserve existing file")
         for name, data, modified in [("sort-small.bin", b"a", 1700000000), ("sort-large.bin", b"abcd", 1700000300)]:
             fixture = root / "demo-a" / "fixtures" / name
             fixture.write_bytes(data)
@@ -105,11 +112,18 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 for node in ["demo-a","demo-b"]:
                     assert hash_file(downloads/f"hello-{node}.txt")==hash_file(root/node/"fixtures"/f"hello-{node}.txt")
                 assert hash_file(root / "demo-b" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-root.txt") == hash_file(root / "demo-b" / "received" / "drag-root.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-folder.txt") == hash_file(root / "demo-b" / "received" / "archive" / "drag-folder.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-mouse.txt") == hash_file(root / "demo-b" / "received" / "drag-mouse.txt")
+                assert hash_file(root / "demo-b" / "fixtures" / "drag-reverse.txt") == hash_file(root / "demo-a" / "received" / "drag-reverse.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-tree" / "child.txt") == hash_file(root / "demo-b" / "received" / "drag-tree" / "child.txt")
+                assert (root / "demo-b" / "received" / "drag-existing.txt").read_bytes() == b"preserve existing file"
             assert [hash_file(source) for source in sources]==hashes
             summary={"local_and_remote_download":True,"downloaded_sha256":hashes,"single_range_verified":True,
                      "weak_if_range_restarts_full_response":True,"head_and_conditional_verified":True,
                      "authentication_and_path_denial":True,"unicode_attachment_filename":True,
-                     "source_unchanged":True,"browser_tested":bool(browser_node)}
+                     "source_unchanged":True,"browser_tested":bool(browser_node),
+                     "drag_copy_hashes_verified":bool(browser_node),"existing_drag_target_preserved":bool(browser_node)}
         finally:
             for process in processes:
                 stop(process)

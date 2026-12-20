@@ -32,6 +32,7 @@ let uploadAbort = null;
 let passwordPending = false;
 let copyPlan = null;
 let copyRecovery = null;
+let dragSession = null;
 let copyAbort = null;
 let loginEpoch = 0;
 const selectionLimit = 100;
@@ -98,6 +99,7 @@ async function api(route, payload, signal, headers = {}) {
 
 function showLogin() {
   active = false;
+  dragSession = null;
   ++loginEpoch;
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
   jobsSnapshot = null;
@@ -465,6 +467,20 @@ function renderFiles(panel, preserveSelection = false) {
       }
       const button = document.createElement("button");
       button.className = "row";
+      if (panel === source) {
+        button.draggable = true;
+        button.addEventListener("dragstart", event => {
+          if (!active || copyPending || uploadPending || !event.dataTransfer) { event.preventDefault(); return; }
+          if (!panel.selected.has(relative)) selectEntry(panel,item,"single");
+          if (!panel.selected.has(relative)) { event.preventDefault(); return; }
+          const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,"0")).join("");
+          dragSession = {token,epoch:loginEpoch,sourceToken:source.token,identity:source.identity,
+            selection:source.selected,paths:JSON.stringify([...source.selected.keys()])};
+          event.dataTransfer.effectAllowed = "copy";
+          event.dataTransfer.setData("application/x-ntm-selection",token);
+        });
+        button.addEventListener("dragend", () => { dragSession = null; target.root.classList.remove("drop-ready"); });
+      }
       button.title = label;
       button.append(element("span", (entry.dir ? "📁 " : "📄 ") + label));
       button.append(element("span", date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString("ko-KR") : "—", "file-date"));
@@ -487,6 +503,46 @@ function renderFiles(panel, preserveSelection = false) {
   if (preserveSelection) updateSelection(panel);
   else updateCopy();
 }
+
+function validDrag(session) {
+  return active && session && session.epoch === loginEpoch && !copyPending && !uploadPending && !copyRecovery &&
+    source.token === session.sourceToken && source.identity === session.identity &&
+    source.selected === session.selection && JSON.stringify([...source.selected.keys()]) === session.paths;
+}
+
+target.root.addEventListener("dragover", event => {
+  event.preventDefault();
+  const allowed = validDrag(dragSession) && target.destinationState === "ready" &&
+    target.share.selectedOptions[0]?.dataset.writable === "true" && !target.pageLoading && event.dataTransfer &&
+    [...event.dataTransfer.types].includes("application/x-ntm-selection");
+  target.root.classList.toggle("drop-ready",Boolean(allowed));
+  if (event.dataTransfer) event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+});
+target.root.addEventListener("dragleave", event => {
+  if (!event.relatedTarget || !target.root.contains(event.relatedTarget)) target.root.classList.remove("drop-ready");
+});
+target.root.addEventListener("drop", async event => {
+  event.preventDefault();
+  target.root.classList.remove("drop-ready");
+  const session = dragSession;
+  dragSession = null;
+  if (!validDrag(session) || event.dataTransfer?.getData("application/x-ntm-selection") !== session.token) return;
+  const row = event.target.closest("li[data-path]");
+  if (row && target.list.contains(row)) {
+    const folder = target.visibleEntries.find(item => item.selection.path === row.dataset.path);
+    if (!folder?.selection.directory) return;
+    const node = target.node.value, share = target.share.value, path = folder.selection.path;
+    rememberListPosition(target);
+    target.path = path; target.filter.value = "";
+    const request = listFiles(target), token = target.token;
+    const loaded = await request;
+    if (!loaded || target.token !== token || target.node.value !== node || target.share.value !== share || target.path !== path) return;
+  }
+  if (validDrag(session)) {
+    if (!copyButton.disabled) copyButton.click();
+    else notice.textContent = "이 폴더에는 복사할 수 없습니다.";
+  }
+});
 
 function resetPages(panel) {
   panel.cursor = ""; panel.listingVersion = ""; panel.pageLoading = false; panel.pageError = ""; panel.skipped = 0; panel.destinationState = "unverified";
