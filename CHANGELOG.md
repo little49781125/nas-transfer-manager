@@ -2,7 +2,7 @@
 
 ## Unreleased developer preview
 
-- Simplify the file browser and add independent back/forward navigation across folders, shares and servers. Remove the text-preview UI; file previews and archives are outside the current scope.
+- Simplify the file browser, allow swapping the two panes, and add independent back/forward navigation across folders, shares, servers and search results. Remove the text-preview UI; file previews and archives are outside the current scope.
 - Show recent copy speed and the estimated remaining transfer time.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.

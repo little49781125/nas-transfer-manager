@@ -612,6 +612,21 @@ try {
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-a.txt').click()");
+    if (!(await evaluate("source.selected.size===1 && !document.querySelector('#swap-panes').disabled"))) throw new Error("Swap was unavailable for the two open folders.");
+    await evaluate("document.querySelector('#swap-panes').click()");
+    await until(() => evaluate("source.node.value==='demo-b' && source.share.value==='received' && source.entries!==null && target.node.value==='demo-a' && target.share.value==='fixtures' && target.entries!==null && source.identity.length===64 && target.identity.length===64"));
+    if (!(await evaluate("source.selected.size===0 && document.querySelector('#download').disabled && document.querySelector('#copy').disabled"))) throw new Error("Swap retained a selected source file.");
+    await evaluate("document.querySelector('#swap-panes').click()");
+    await until(() => evaluate("source.node.value==='demo-a' && source.share.value==='fixtures' && source.entries!==null && target.node.value==='demo-b' && target.share.value==='received' && target.entries!==null && source.identity.length===64 && target.identity.length===64"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='nested').click();[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive').click()");
+    await until(() => evaluate("source.entries!==null && source.path==='nested' && target.entries!==null && target.path==='archive' && !document.querySelector('#swap-panes').disabled"));
+    await evaluate("document.querySelector('#swap-panes').click()");
+    await until(() => evaluate("source.entries!==null && source.node.value==='demo-b' && source.path==='archive' && target.entries!==null && target.node.value==='demo-a' && target.path==='nested'"));
+    await evaluate("document.querySelector('#swap-panes').click()");
+    await until(() => evaluate("source.entries!==null && source.node.value==='demo-a' && source.path==='nested' && target.entries!==null && target.node.value==='demo-b' && target.path==='archive'"));
+    await evaluate("document.querySelector('#source .up').click();document.querySelector('#target .up').click()");
+    await until(() => evaluate("source.entries!==null && source.path==='.' && target.entries!==null && target.path==='.'"));
     for (const node of ["demo-a","demo-b"]) {
       await evaluate("document.querySelector('#source .node').value = " + JSON.stringify(node) + ";document.querySelector('#source .node').dispatchEvent(new Event('change'))");
       const name = "hello-" + node + ".txt";
@@ -700,7 +715,7 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");
@@ -843,7 +858,9 @@ try {
   await evaluate("document.querySelector('#target .history-back').click()");
   await until(() => evaluate("target.entries !== null && target.path === 'archive' && target.node.value === 'demo-b'"));
   if (!(await evaluate("source.node.value === 'demo-a' && source.path === '.'"))) throw new Error("History changed the other pane.");
-  await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'unsubmitted'; document.querySelector('#target .up').click()");
+  await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'unsubmitted'");
+  if (!(await evaluate("document.querySelector('#swap-panes').disabled"))) throw new Error("Swap remained enabled during folder creation.");
+  await evaluate("document.querySelector('#target .up').click()");
   await until(() => evaluate("document.querySelector('#target .path').textContent === '/' && document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   if (!(await evaluate("document.querySelector('#target .history-forward').disabled"))) throw new Error("A new path did not clear forward history.");
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
@@ -867,8 +884,16 @@ try {
     const captured = await request("Page.captureScreenshot", { format: "png", captureBeyondViewport: false });
     await writeFile(options.screenshot, Buffer.from(captured.data, "base64"));
   }
+  await evaluate("source.share.value='received';source.share.dispatchEvent(new Event('change'));target.share.value='fixtures';target.share.dispatchEvent(new Event('change'))");
+  await until(() => evaluate("source.entries!==null && source.node.value==='demo-a' && source.share.value==='received' && target.entries!==null && target.node.value==='demo-b' && target.share.value==='fixtures' && !document.querySelector('#swap-panes').disabled"));
+  await evaluate("document.querySelector('#swap-panes').click()");
+  await until(() => evaluate("source.entries!==null && source.node.value==='demo-b' && source.share.value==='fixtures' && target.entries!==null && target.node.value==='demo-a' && target.share.value==='received'"));
+  await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click()");
+  if (!(await evaluate("!document.querySelector('#copy').disabled"))) throw new Error("Reverse copy was not ready after swapping.");
+  await evaluate("document.querySelector('#copy').click()");
+  await until(() => evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('hello-demo-b.txt') && row.textContent.includes('검증 완료'))"));
   console.log(JSON.stringify({ browser: "Chrome headless", login: true, twoPanes: true,
-    folderCreationFromUI: true, targetChangeClosesForm: true, copyFromUI: true, destinationSubfolder: "archive/gui-created", remoteFileAppeared: true, completedSHA256Visible: true, modificationTimePreservationVisible: true }));
+    folderCreationFromUI: true, targetChangeClosesForm: true, copyFromUI: true, destinationSubfolder: "archive/gui-created", remoteFileAppeared: true, completedSHA256Visible: true, modificationTimePreservationVisible: true, reverseCopyAfterSwap: true }));
   }
 } finally {
   if (closeBrowser) await Promise.race([closeBrowser().catch(() => {}), setTimeout(1500)]);

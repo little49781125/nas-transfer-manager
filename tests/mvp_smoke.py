@@ -347,6 +347,7 @@ def run_mvp(binary, demo, browser_node=None, chrome=None, screenshot=None):
                            "cert": str(root / "demo-a" / "demo.pem"), "profile": str(Path(local) / "browser"),
                            "screenshot": str(screenshot) if screenshot else None}
                 subprocess.run([str(browser_node), str(script)], input=json.dumps(payload).encode(), check=True, timeout=60)
+                assert hash_file(root / "demo-a" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
         except BaseException:
             for log in logs:
                 if log.exists():

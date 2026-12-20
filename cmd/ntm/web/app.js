@@ -225,6 +225,9 @@ function updateCopy() {
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
   byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
+  byId("swap-panes").disabled = !active || copyPending || uploadPending || folderPending || Boolean(folderTarget) || Boolean(copyRecovery) ||
+    !source.node.value || !source.share.value || !target.node.value || !target.share.value ||
+    !sourceReady || target.pageLoading || !/^[a-f0-9]{64}$/.test(target.identity);
   copyButton.textContent = source.selected.size > 1 ? "선택한 " + source.selected.size + "개를 여기에 복사" : "여기에 복사";
   const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
     (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
@@ -1003,6 +1006,14 @@ byId("connections").addEventListener("click", () => {
   panel.hidden = !panel.hidden;
   if (!panel.hidden) loadConnectionSettings(); else ++settingsToken;
 });
+byId("swap-panes").addEventListener("click", async () => {
+  if (byId("swap-panes").disabled) return;
+  const from = {node:source.node.value, share:source.share.value, path:source.path, query:source.searchInfo?.query ?? null};
+  const to = {node:target.node.value, share:target.share.value, path:target.path, query:target.searchInfo?.query ?? null};
+  source.node.value = to.node;
+  target.node.value = from.node;
+  await Promise.all([loadShares(source,to), loadShares(target,from)]);
+});
 byId("check-connections").addEventListener("click", loadConnectionSettings);
 byId("copy-identity").addEventListener("click", async () => {
   const field = byId("local-identity");
@@ -1387,9 +1398,10 @@ byId("logout").addEventListener("click", async () => {
 byId("new-folder").addEventListener("click", () => {
   folderTarget = { node: target.node.value, share: target.share.value, path: target.path, identity:target.identity };
   byId("folder-form").hidden = false;
+  updateCopy();
   byId("folder-name").focus();
 });
-byId("folder-cancel").addEventListener("click", () => { folderTarget = null; byId("folder-form").hidden = true; });
+byId("folder-cancel").addEventListener("click", () => { folderTarget = null; byId("folder-form").hidden = true; updateCopy(); });
 byId("folder-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (folderPending || byId("new-folder").disabled || !folderTarget) return;
