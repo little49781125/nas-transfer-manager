@@ -611,6 +611,7 @@ try {
     console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
+    if (!(await evaluate("['source','target'].every(id=>document.querySelector('#'+id+' .history-back').textContent.includes('뒤로') && document.querySelector('#'+id+' .up').textContent.includes('위로'))"))) throw new Error("Navigation buttons did not show clear labels.");
     const safeShareClose=await (async()=>{
       const result=await request('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
         const original=window.fetch; let removeCalls=0;
@@ -721,6 +722,7 @@ try {
     await evaluate("window.fetch=window.originalPageFetch;source.list.scrollTop=0;source.list.dispatchEvent(new Event('scroll'));document.querySelector('#source .reload-files').click()");
     await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
     await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    if (!(await evaluate("document.querySelector('#source .history-back').getBoundingClientRect().height>=40 && document.documentElement.scrollWidth<=320"))) throw new Error("Mobile back button was too small or overflowed.");
     await evaluate("document.querySelector('#mobile-source').click();source.list.scrollTop=source.list.scrollHeight;source.list.dispatchEvent(new Event('scroll'))");
     await until(()=>evaluate("source.entries?.length===510 && !source.cursor && !source.pageLoading"));
     await evaluate("document.querySelector('#mobile-target').click();target.node.value='demo-a';target.node.dispatchEvent(new Event('change'))");
