@@ -18,11 +18,12 @@ GitHub Issues and pull requests are the work tracker. This page records prioriti
 - ACL-preserving read/write eligibility and isolated file I/O with directory/mount identity protections.
 - Clear GUI distinctions between disconnected, read-only and writable folders.
 - Easier installation and pairing, English UI/i18n, keyboard and screen-reader access.
+- Safe file and folder rename, deletion and recoverable trash ([#20](https://github.com/little49781125/nas-transfer-manager/issues/20)).
 - Stronger large-file, disconnect, cancellation and restart recovery exercises.
 - Document administrator password changes across independent nodes; safe synchronization remains a design task.
 
 ## Later
 
-Trash/restore, metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. File previews and archive creation or extraction are outside the current project scope. Safe moves must preserve originals when deletion safety cannot be proven.
+Metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. File previews and archive creation or extraction are outside the current project scope. Safe moves must preserve originals when deletion safety cannot be proven.
 
 No automatic source deletion, ACL conversion, privileged-container fallback or whole-volume RW exposure is a roadmap shortcut.
