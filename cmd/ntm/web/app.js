@@ -64,6 +64,10 @@ function selectMobilePane(name) {
   byId("mobile-source").setAttribute("aria-pressed", String(name === "source"));
   byId("mobile-target").setAttribute("aria-pressed", String(name === "target"));
   if (active && narrowView.matches && hiddenPane.contains(document.activeElement)) byId("mobile-" + name).focus();
+  const shown = name === "source" ? source : target;
+  if (active && shown.restoreWhenVisible) requestAnimationFrame(() => {
+    if (active && document.querySelector(".panes").dataset.mobilePane === name && shown.restoreWhenVisible) void restoreListPosition(shown);
+  });
 }
 
 byId("mobile-source").addEventListener("click", () => selectMobilePane("source"));
@@ -104,6 +108,7 @@ function showLogin() {
   for (const panel of [source,target]) {
     panel.searchAbort?.abort(); panel.searchAbort = null; ++panel.token;
     panel.entries = null; panel.searchInfo = null; panel.selection = null; panel.identity = "";
+    panel.restoringPosition = null; panel.restoreWhenVisible = false;
     panel.history = []; panel.historyIndex = -1; updateHistoryButtons(panel);
     resetPages(panel);
     panel.selected.clear(); panel.visibleEntries = []; panel.anchor = null;
@@ -170,15 +175,36 @@ function updateHistoryButtons(panel) {
 function rememberListPosition(panel) {
   const location = panel.history[panel.historyIndex];
   const query = panel.searchInfo?.query ?? null;
-  if (panel.entries !== null && location && location.node === panel.node.value &&
+  if (!panel.restoringPosition && !panel.restoreWhenVisible && panel.entries !== null && location && location.node === panel.node.value &&
       location.share === panel.share.value && location.path === panel.path && location.query === query) {
     location.scrollTop = panel.list.scrollTop;
+    location.loadedEntries = panel.entries.length;
   }
 }
 
-function restoreListPosition(panel) {
+async function restoreListPosition(panel) {
+  if (panel.list.clientHeight <= 0) { panel.restoreWhenVisible = true; return; }
+  panel.restoreWhenVisible = false;
   const location = panel.history[panel.historyIndex];
-  panel.list.scrollTop = location?.scrollTop || 0;
+  const wanted = location?.scrollTop || 0, loaded = location?.loadedEntries || 0;
+  const restoration = {};
+  panel.restoringPosition = restoration;
+  const current = () => active && panel.restoringPosition === restoration &&
+    panel.history[panel.historyIndex] === location && panel.node.value === location?.node &&
+    panel.share.value === location?.share && panel.path === location?.path;
+  try {
+    // Reload only pages that were already displayed in this location. Stop on
+    // errors, navigation, or lack of progress; never retry a failed request.
+    while (current() && panel.list.clientHeight > 0 && panel.entries && panel.cursor && !panel.pageError &&
+           panel.entries.length < loaded && wanted > panel.list.scrollHeight - panel.list.clientHeight + 1) {
+      const count = panel.entries.length;
+      await moreFiles(panel);
+      if (!panel.entries || panel.entries.length <= count) break;
+    }
+    if (current()) panel.list.scrollTop = wanted;
+  } finally {
+    if (panel.restoringPosition === restoration) panel.restoringPosition = null;
+  }
 }
 
 function recordLocation(panel, query = null) {
@@ -188,7 +214,7 @@ function recordLocation(panel, query = null) {
   if (!current || current.node !== location.node || current.share !== location.share || current.path !== location.path || current.query !== location.query) {
     const previous = panel.history.slice(0,panel.historyIndex + 1).reverse().find(item =>
       item.node === location.node && item.share === location.share && item.path === location.path && item.query === location.query);
-    if (previous) location.scrollTop = previous.scrollTop;
+    if (previous) { location.scrollTop = previous.scrollTop; location.loadedEntries = previous.loadedEntries; }
     panel.history.splice(panel.historyIndex + 1);
     panel.history.push(location);
     if (panel.history.length > 100) panel.history.shift();
@@ -534,6 +560,8 @@ async function nodeViewIdentity(node, signal) {
 }
 
 async function listFiles(panel) {
+  panel.restoringPosition = null;
+  panel.restoreWhenVisible = false;
   recordLocation(panel);
   panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
   panel.root.querySelector(".search-form").hidden = true;
@@ -564,7 +592,7 @@ async function listFiles(panel) {
     panel.cursor = data.next_cursor || ""; panel.listingVersion = data.listing_version || ""; panel.skipped = data.skipped || 0;
     panel.truncated = data.truncated === true;
     renderFiles(panel);
-    restoreListPosition(panel);
+    await restoreListPosition(panel);
     return true;
   } catch (error) {
     if (panel.token === token) {
@@ -579,6 +607,8 @@ async function listFiles(panel) {
 async function searchFiles(panel, query) {
   if (!active || !panel.share.value || !query.trim()) return;
   rememberListPosition(panel);
+  panel.restoringPosition = null;
+  panel.restoreWhenVisible = false;
   panel.searchAbort?.abort();
   const controller = new AbortController();
   panel.searchAbort = controller;
@@ -603,7 +633,7 @@ async function searchFiles(panel, query) {
     panel.searchInfo = {...result,query}; panel.entries = result.entries; panel.identity = identity; panel.truncated = false;
     recordLocation(panel, query);
     renderFiles(panel);
-    restoreListPosition(panel);
+    await restoreListPosition(panel);
   } catch(error) {
     if (panel.token === token && active) panel.list.replaceChildren(element("li",error.name === "AbortError" ? "검색을 중단했습니다." : error.message,"error"));
   } finally {
@@ -615,6 +645,8 @@ async function searchFiles(panel, query) {
 }
 
 async function loadShares(panel, historyLocation = null) {
+  panel.restoringPosition = null;
+  panel.restoreWhenVisible = false;
   panel.searchAbort?.abort(); panel.searchAbort = null; panel.searchInfo = null;
   panel.root.querySelector(".search-form").hidden = true;
   const token = ++panel.token;
@@ -1217,6 +1249,9 @@ for (const panel of [source, target]) {
   });
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
+  for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    panel.list.addEventListener(type, () => { panel.restoringPosition = null; }, {passive:true});
+  }
   panel.list.addEventListener("scroll", () => {
     rememberListPosition(panel);
     if (panel.pageError || panel.list.clientHeight <= 0 || panel.list.scrollHeight <= panel.list.clientHeight) return;
