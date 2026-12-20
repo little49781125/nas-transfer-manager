@@ -676,6 +676,9 @@ try {
     if (!(await evaluate("target.node.value === 'demo-b' && target.path === '.'"))) throw new Error("History changed the other pane.");
     await evaluate("document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult({source:'mounted',shares:[{name:'Fixtures',state:'configured',export_id:'fixtures'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
     await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries !== null && source.node.value==='demo-a' && source.share.value==='fixtures' && source.path==='.'"));
+    await evaluate("document.querySelector('#discovery-panel').hidden=false;window.originalFetch=window.fetch;window.fetch=(...args)=>typeof args[0]==='string' && args[0].startsWith('/api/files?') ? Promise.resolve(new Response(JSON.stringify({error:'접근 권한이 없습니다.'}),{status:403,headers:{'Content-Type':'application/json'}})) : window.originalFetch(...args);renderDiscoveryResult({source:'mounted',shares:[{name:'Fixtures',state:'configured',export_id:'fixtures'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
+    await until(() => evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#discovery-message').textContent === '접근 권한이 없습니다.'"));
+    await evaluate("window.fetch=window.originalFetch");
     await evaluate("document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult({source:'mounted',shares:[{name:'Missing',state:'configured',export_id:'missing'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
     await until(() => evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#discovery-message').textContent === '공유 폴더를 열 수 없습니다.'"));
     await evaluate("document.querySelector('#discovery-panel').hidden=true;source.node.value='demo-b';source.node.dispatchEvent(new Event('change'))");
@@ -697,7 +700,7 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,configuredShareOpensDirectly:true,missingShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

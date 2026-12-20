@@ -464,7 +464,7 @@ async function listFiles(panel) {
   updateCopy();
   if (!panel.share.value) {
     panel.list.replaceChildren(element("li", "표시할 공유 폴더가 없습니다.", "empty"));
-    return;
+    return false;
   }
   try {
     const node = panel.node.value, share = panel.share.value, path = panel.path;
@@ -484,6 +484,7 @@ async function listFiles(panel) {
       panel.destinationState = "unavailable";
       panel.list.replaceChildren(element("li", error.message, "error"));
       updateCopy();
+      return false;
     }
   }
 }
@@ -550,7 +551,7 @@ async function loadShares(panel, historyLocation = null) {
         showFolderLocation(panel);
         panel.list.replaceChildren(element("li", "이전 공유 폴더에 연결할 수 없습니다.", "error"));
         updateCopy();
-        return;
+        return false;
       }
       panel.share.value = historyLocation.share;
       panel.path = historyLocation.path;
@@ -571,7 +572,10 @@ async function loadShares(panel, historyLocation = null) {
     if (historyLocation?.query != null) return await searchFiles(panel, historyLocation.query);
     return await listFiles(panel);
   } catch (error) {
-    if (token === panel.token) panel.list.replaceChildren(element("li", error.message, "error"));
+    if (token === panel.token) {
+      panel.list.replaceChildren(element("li", error.message, "error"));
+      return false;
+    }
   }
 }
 
@@ -807,8 +811,10 @@ async function openDiscoveredShare(id, token) {
         source.identity?.length === 64 && Array.isArray(source.entries)) {
       byId("discovery-panel").hidden = true;
       source.root.parentElement.scrollIntoView({block:"start"});
-    } else if (!loaded && active && token === discoveryToken && source.node.value === localNode && !source.share.value) {
-      byId("discovery-message").textContent = "공유 폴더를 열 수 없습니다.";
+    } else if (loaded === false && active && token === discoveryToken && source.node.value === localNode &&
+        source.path === "." && (!source.share.value || source.share.value === id)) {
+      byId("discovery-message").textContent = source.share.value ?
+        source.list.querySelector(".error")?.textContent || "공유 폴더를 열 수 없습니다." : "공유 폴더를 열 수 없습니다.";
     }
   } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
 }
