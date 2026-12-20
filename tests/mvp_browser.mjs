@@ -835,6 +835,7 @@ try {
     if (!(await evaluate("source.node.value === 'demo-a' && source.entries !== null && document.querySelector('#notice').textContent.includes('연결할 수 없습니다')"))) throw new Error("Missing history node changed the current location.");
     await evaluate("source.node.append(window.removedHistoryNode);document.querySelector('#source .history-back').click()");
     await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.share.value === 'fixtures'"));
+    if (!(await evaluate("document.querySelector('#notice').textContent===''"))) throw new Error("Resolved history error remained on screen.");
     if (!(await evaluate("target.node.value === 'demo-b' && target.path === '.'"))) throw new Error("History changed the other pane.");
     await evaluate("document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult({source:'mounted',shares:[{name:'Fixtures',state:'configured',export_id:'fixtures'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
     await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries !== null && source.node.value==='demo-a' && source.share.value==='fixtures' && source.path==='.'"));

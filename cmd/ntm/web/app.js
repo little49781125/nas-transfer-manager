@@ -15,6 +15,7 @@ let displayedJobs = [];
 let displayedJobsIdentity = "";
 let jobsSnapshot = null;
 let showAllJobs = false;
+let historyNotice = "";
 const pendingJobActions = new Set();
 let copyPending = false;
 let folderPending = false;
@@ -101,6 +102,7 @@ function showLogin() {
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
   jobsSnapshot = null;
   showAllJobs = false; byId("jobs-more").hidden = true;
+  historyNotice = "";
   byId("jobs-state").value = ""; byId("jobs-filter").value = ""; byId("jobs-count").textContent = "";
   byId("jobs-message").textContent = ""; updateJobControls();
   copyAbort?.abort(); clearCopyPlan(); clearCopyRecovery();
@@ -231,13 +233,17 @@ async function travelHistory(panel, delta) {
   const location = panel.history[index];
   if (!location) return;
   if (![...panel.node.options].some(option => option.value === location.node)) {
-    notice.textContent = "이전 서버에 연결할 수 없습니다.";
+    historyNotice = "이전 서버에 연결할 수 없습니다.";
+    notice.textContent = historyNotice;
     return;
   }
   if (panel.node.value === location.node && ![...panel.share.options].some(option => option.value === location.share)) {
-    notice.textContent = "이전 공유 폴더에 연결할 수 없습니다.";
+    historyNotice = "이전 공유 폴더에 연결할 수 없습니다.";
+    notice.textContent = historyNotice;
     return;
   }
+  if (historyNotice && notice.textContent === historyNotice) notice.textContent = "";
+  historyNotice = "";
   rememberListPosition(panel);
   panel.historyIndex = index;
   updateHistoryButtons(panel);
