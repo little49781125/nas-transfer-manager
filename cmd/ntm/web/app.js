@@ -483,7 +483,17 @@ async function moreFiles(panel) {
     panel.entries.push(...data.entries); panel.cursor = data.next_cursor || ""; panel.truncated = data.truncated;
     panel.destinationState = checkedDestinationState(data);
     panel.skipped += data.skipped || 0;
+    const scrollTop = panel.list.scrollTop;
+    const focused = document.activeElement;
+    const focusedRow = panel.list.contains(focused) ? focused.closest("li[data-path]") : null;
+    const focusedPath = focusedRow?.dataset.path;
+    const focusedSelector = focused?.classList.contains("select-file") ? ".select-file" : ".row";
     renderFiles(panel,true);
+    if (focusedPath) {
+      const restored = [...panel.list.querySelectorAll("li[data-path]")].find(row => row.dataset.path === focusedPath);
+      restored?.querySelector(focusedSelector)?.focus({preventScroll:true});
+    }
+    panel.list.scrollTop = scrollTop;
   } catch (error) {
     if (token !== panel.token || !active) return;
     panel.pageError = error.message;
@@ -1175,6 +1185,10 @@ for (const panel of [source, target]) {
   });
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
+  panel.list.addEventListener("scroll", () => {
+    if (panel.pageError || panel.list.clientHeight <= 0 || panel.list.scrollHeight <= panel.list.clientHeight) return;
+    if (panel.list.scrollHeight - panel.list.scrollTop - panel.list.clientHeight <= 120) void moreFiles(panel);
+  }, {passive:true});
   panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));
   panel.root.querySelector(".history-forward").addEventListener("click", () => travelHistory(panel,1));
   panel.root.addEventListener("keydown", event => {

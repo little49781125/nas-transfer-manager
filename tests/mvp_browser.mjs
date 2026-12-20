@@ -624,6 +624,39 @@ try {
     if (!(await evaluate("source.sort.value==='modified-asc' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin')"))) throw new Error("Oldest-first sorting failed.");
     await evaluate("document.querySelector('#source .column-sort[data-column=name]').click()");
     if (!(await evaluate("source.sort.value==='name' && document.querySelector('#source .column-sort[data-column=name]').getAttribute('aria-label').includes('오름차순')"))) throw new Error("Name sort header was not updated.");
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='large-list').click()");
+    await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
+    await request("Emulation.setFocusEmulationEnabled", {enabled:true});
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='item-0000.txt').click();[...document.querySelectorAll('#source .row')].find(row=>row.title==='item-0000.txt').focus();source.list.scrollTop=source.list.scrollHeight;window.pageScroll=source.list.scrollTop;source.list.dispatchEvent(new Event('scroll'))");
+    await until(()=>evaluate("source.entries?.length===510 && !source.cursor && !source.pageLoading"));
+    if (!(await evaluate("source.selected.has('large-list/item-0000.txt') && source.list.scrollTop>=window.pageScroll-2 && document.activeElement?.title==='item-0000.txt'"))) throw new Error("Automatic listing lost selection, focus or scroll position.");
+    await evaluate("document.querySelector('#source .reload-files').click()");
+    await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
+    await evaluate("window.originalPageFetch=window.fetch;window.pageAttempts=0;window.fetch=async (...args)=>{if(typeof args[0]==='string' && args[0].startsWith('/api/files?') && new URL(args[0],location.href).searchParams.has('cursor')){window.pageAttempts++;if(window.pageAttempts===1)return new Response(JSON.stringify({error:'다시 시도하세요.'}),{status:503,headers:{'Content-Type':'application/json'}})}return window.originalPageFetch(...args)};source.list.scrollTop=source.list.scrollHeight;source.list.dispatchEvent(new Event('scroll'))");
+    await until(()=>evaluate("source.pageError && !source.pageLoading && window.pageAttempts===1"));
+    await evaluate("source.list.dispatchEvent(new Event('scroll'));source.list.dispatchEvent(new Event('scroll'))");
+    await setTimeout(150);
+    if (!(await evaluate("window.pageAttempts===1 && !document.querySelector('#source .more-files').hidden"))) throw new Error("Page failure triggered an automatic retry.");
+    await evaluate("document.querySelector('#source .more-files').click()");
+    await until(()=>evaluate("source.entries?.length===510 && !source.cursor && !source.pageLoading && window.pageAttempts===2"));
+    await evaluate("window.fetch=window.originalPageFetch;document.querySelector('#source .reload-files').click()");
+    await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
+    await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await evaluate("document.querySelector('#mobile-source').click();source.list.scrollTop=source.list.scrollHeight;source.list.dispatchEvent(new Event('scroll'))");
+    await until(()=>evaluate("source.entries?.length===510 && !source.cursor && !source.pageLoading"));
+    await evaluate("document.querySelector('#mobile-target').click();target.node.value='demo-a';target.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.entries!==null && target.node.value==='demo-a' && target.share.options.length===2"));
+    await evaluate("target.share.value='fixtures';target.share.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.entries!==null && target.share.value==='fixtures' && [...document.querySelectorAll('#target .row')].some(row=>row.title==='large-list')"));
+    await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='large-list').click()");
+    await until(()=>evaluate("target.entries?.length===500 && target.cursor && !target.pageLoading"));
+    await evaluate("target.list.scrollTop=target.list.scrollHeight;target.list.dispatchEvent(new Event('scroll'))");
+    await until(()=>evaluate("target.entries?.length===510 && !target.cursor && !target.pageLoading"));
+    await evaluate("target.node.value='demo-b';target.node.dispatchEvent(new Event('change'));document.querySelector('#mobile-source').click()");
+    await until(()=>evaluate("target.entries!==null && target.node.value==='demo-b' && target.share.value==='received'"));
+    await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
+    await evaluate("document.querySelector('#source .up').click()");
+    await until(()=>evaluate("source.entries!==null && source.path==='.'"));
     if (!(await evaluate("(()=>{const hit=document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit');const rect=hit.getBoundingClientRect();return rect.width>=40 && rect.height>=40})()"))) throw new Error("Folder selection touch target was too small.");
     await evaluate("document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit').click()");
     if (!(await evaluate("source.path==='.' && source.selected.has('nested') && document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').checked"))) throw new Error("Folder selection did not work from the larger hit area.");
@@ -766,7 +799,7 @@ try {
     catch(error) { console.error(await evaluate("JSON.stringify({last:lastFocusedPane,active:document.activeElement?.tagName,src:document.querySelector('#source').getBoundingClientRect().width,dst:document.querySelector('#target').getBoundingClientRect().width,tab:document.querySelector('#mobile-target').getAttribute('aria-pressed'),inner:innerWidth,media:matchMedia('(max-width:720px)').matches})")); throw error; }
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await until(()=>evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width>0"));
-    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,autoPagedScrolling:true,mobileAutoPagedScrolling:true,bothPanesAutoPage:true,pageFailureNeedsRetry:true,scrollFocusAndSelectionPreserved:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

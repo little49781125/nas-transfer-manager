@@ -37,6 +37,11 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 "-port-a",str(ports[0]),"-port-b",str(ports[1])],timeout=20))
         configs=list(map(Path,prepared["configs"]))
         relative="nested/자료 & sample.bin"
+        if browser_node:
+            large = root / "demo-a" / "fixtures" / "large-list"
+            large.mkdir()
+            for index in range(510):
+                (large / f"item-{index:04}.txt").touch()
         for name, data, modified in [("sort-small.bin", b"a", 1700000000), ("sort-large.bin", b"abcd", 1700000300)]:
             fixture = root / "demo-a" / "fixtures" / name
             fixture.write_bytes(data)
