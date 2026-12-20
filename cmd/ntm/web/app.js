@@ -167,11 +167,28 @@ function updateHistoryButtons(panel) {
   panel.root.querySelector(".history-forward").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex < 0 || panel.historyIndex >= panel.history.length - 1;
 }
 
+function rememberListPosition(panel) {
+  const location = panel.history[panel.historyIndex];
+  const query = panel.searchInfo?.query ?? null;
+  if (panel.entries !== null && location && location.node === panel.node.value &&
+      location.share === panel.share.value && location.path === panel.path && location.query === query) {
+    location.scrollTop = panel.list.scrollTop;
+  }
+}
+
+function restoreListPosition(panel) {
+  const location = panel.history[panel.historyIndex];
+  panel.list.scrollTop = location?.scrollTop || 0;
+}
+
 function recordLocation(panel, query = null) {
   if (!panel.node.value || !panel.share.value) { updateHistoryButtons(panel); return; }
   const location = {node: panel.node.value, share: panel.share.value, path: panel.path, query};
   const current = panel.history[panel.historyIndex];
   if (!current || current.node !== location.node || current.share !== location.share || current.path !== location.path || current.query !== location.query) {
+    const previous = panel.history.slice(0,panel.historyIndex + 1).reverse().find(item =>
+      item.node === location.node && item.share === location.share && item.path === location.path && item.query === location.query);
+    if (previous) location.scrollTop = previous.scrollTop;
     panel.history.splice(panel.historyIndex + 1);
     panel.history.push(location);
     if (panel.history.length > 100) panel.history.shift();
@@ -193,6 +210,7 @@ async function travelHistory(panel, delta) {
     notice.textContent = "이전 공유 폴더에 연결할 수 없습니다.";
     return;
   }
+  rememberListPosition(panel);
   panel.historyIndex = index;
   updateHistoryButtons(panel);
   panel.filter.value = "";
@@ -209,6 +227,7 @@ async function travelHistory(panel, delta) {
 
 function navigateFolder(panel, path) {
   if (!active || copyPending || panel === target && uploadPending) return;
+  rememberListPosition(panel);
   panel.path = path;
   panel.filter.value = "";
   listFiles(panel);
@@ -545,6 +564,7 @@ async function listFiles(panel) {
     panel.cursor = data.next_cursor || ""; panel.listingVersion = data.listing_version || ""; panel.skipped = data.skipped || 0;
     panel.truncated = data.truncated === true;
     renderFiles(panel);
+    restoreListPosition(panel);
     return true;
   } catch (error) {
     if (panel.token === token) {
@@ -558,6 +578,7 @@ async function listFiles(panel) {
 
 async function searchFiles(panel, query) {
   if (!active || !panel.share.value || !query.trim()) return;
+  rememberListPosition(panel);
   panel.searchAbort?.abort();
   const controller = new AbortController();
   panel.searchAbort = controller;
@@ -582,6 +603,7 @@ async function searchFiles(panel, query) {
     panel.searchInfo = {...result,query}; panel.entries = result.entries; panel.identity = identity; panel.truncated = false;
     recordLocation(panel, query);
     renderFiles(panel);
+    restoreListPosition(panel);
   } catch(error) {
     if (panel.token === token && active) panel.list.replaceChildren(element("li",error.name === "AbortError" ? "검색을 중단했습니다." : error.message,"error"));
   } finally {
@@ -1196,6 +1218,7 @@ for (const panel of [source, target]) {
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
   panel.list.addEventListener("scroll", () => {
+    rememberListPosition(panel);
     if (panel.pageError || panel.list.clientHeight <= 0 || panel.list.scrollHeight <= panel.list.clientHeight) return;
     if (panel.list.scrollHeight - panel.list.scrollTop - panel.list.clientHeight <= 120) void moreFiles(panel);
   }, {passive:true});
