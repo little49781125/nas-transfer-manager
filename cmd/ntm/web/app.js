@@ -949,7 +949,7 @@ async function openDiscoveredShare(id, token) {
     if (loaded && active && token === discoveryToken && source.node.value === localNode &&
         source.share.value === id && source.path === "." && !source.searchInfo &&
         source.identity?.length === 64 && Array.isArray(source.entries)) {
-      byId("discovery-panel").hidden = true;
+      closeDiscovery();
       selectMobilePane("source");
       source.root.parentElement.scrollIntoView({block:"start"});
     } else if (loaded === false && active && token === discoveryToken && source.node.value === localNode &&
@@ -958,6 +958,14 @@ async function openDiscoveredShare(id, token) {
         source.list.querySelector(".error")?.textContent || "공유 폴더를 열 수 없습니다." : "공유 폴더를 열 수 없습니다.";
     }
   } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+}
+
+function closeDiscovery() {
+  ++discoveryToken;
+  byId("discovery-panel").hidden = true;
+  byId("dsm-password").value = ""; byId("dsm-otp").value = "";
+  byId("approved-shares").replaceChildren();
+  byId("discovery-results").replaceChildren();
 }
 
 function renderDiscoveryResult(result, token) {
@@ -983,7 +991,7 @@ function renderDiscoveryResult(result, token) {
         confirm.addEventListener("change", () => { approve.disabled = !confirm.checked; });
         approve.addEventListener("click", async () => {
           if (row.dataset.state === "configured") { await openDiscoveredShare(connectedID, token); return; }
-          if (!active || token !== discoveryToken || !confirm.checked) return;
+          if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !row.isConnected || !confirm.checked) return;
           approve.disabled = true; confirm.disabled = true;
           try {
             const approved = await api("/api/discovery/approve", {token:share.approval_token, dsm_path:share.dsm_path, confirmed:true});
@@ -1019,6 +1027,7 @@ async function refreshApprovedShares() {
     const remove = element("button", "연결 해제", "quiet remove-share");
     let confirmed = false;
     remove.addEventListener("click", async () => {
+      if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !row.isConnected) return;
       if (!confirmed) { confirmed = true; remove.textContent = "새 접근 차단 확인 · 해제"; return; }
       remove.disabled = true;
       try {
@@ -1036,8 +1045,8 @@ async function refreshApprovedShares() {
 }
 byId("discovery").addEventListener("click", async () => {
   const panel = byId("discovery-panel");
-  panel.hidden = !panel.hidden;
-  if (panel.hidden) { byId("dsm-password").value = ""; byId("dsm-otp").value = ""; return; }
+  if (!panel.hidden) { closeDiscovery(); return; }
+  panel.hidden = false;
   const token = discoveryToken;
   discoveryEnabled = false;
   enableDiscoveryForm();

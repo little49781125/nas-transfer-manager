@@ -611,6 +611,29 @@ try {
     console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
+    const safeShareClose=await (async()=>{
+      const result=await request('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
+        const original=window.fetch; let removeCalls=0;
+        window.fetch=(url,options)=>{
+          if(url==='/api/discovery/approved') return Promise.resolve(new Response(JSON.stringify([{id:'synthetic',name:'시험',identity:'test',state:'active'}]),{status:200,headers:{'Content-Type':'application/json'}}));
+          if(url==='/api/discovery/remove') {removeCalls++;throw Error('unexpected removal');}
+          return original(url,options);
+        };
+        try {
+          document.querySelector('#discovery-panel').hidden=false;
+          document.querySelector('#dsm-password').value='synthetic';
+          await refreshApprovedShares();
+          const old=document.querySelector('#approved-shares .remove-share');
+          old.click();
+          const token=discoveryToken;
+          closeDiscovery();old.click();
+          return discoveryToken===token+1 && removeCalls===0 && document.querySelector('#dsm-password').value==='' && !old.isConnected;
+        } finally {window.fetch=original;}
+      })()`});
+      if(result.exceptionDetails) throw Error('Share close fixture failed');
+      return result.result.value;
+    })();
+    if (!safeShareClose) throw new Error('Closing share settings retained a stale removal confirmation.');
     await until(()=>evaluate("jobsSnapshot && !jobsLoading"));
     if (!(await evaluate(`(()=>{
       const original=jobsSnapshot, savedShow=showAllJobs;
@@ -951,9 +974,7 @@ try {
     }
       if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate] .approve-share').disabled"))) throw new Error("Share confirmation gate missing.");
       await evaluate("document.querySelector('#discovery-results [data-state=candidate] input[type=checkbox]').click();document.querySelector('#discovery-results [data-state=candidate] .approve-share').click()");
-      await until(() => evaluate("document.querySelector('#approved-shares li') && document.querySelector('#source .share').options.length === 3"));
-      if (!(await evaluate("document.querySelector('#discovery-results [data-state=configured] .approve-share')?.parentElement.textContent.includes('승인 완료')"))) throw new Error("Approved candidate status was stale.");
-      await evaluate("document.querySelector('#source .share').value = document.querySelector('#approved-shares li').dataset.share;document.querySelector('#source .share').dispatchEvent(new Event('change'))");
+      await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries!==null && document.querySelector('#source .share').options.length === 3"));
       await until(() => evaluate("Array.from(document.querySelectorAll('#source .files button')).some(button => button.title === 'approved-source.bin')"));
       await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button => button.title === 'approved-source.bin').click();document.querySelector('#copy').click()");
       await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('approved-source.bin') && row.textContent.includes('검증 완료') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
@@ -964,6 +985,8 @@ try {
         clip:{x:0,y:0,width:layout.cssContentSize.width,height:Math.min(layout.cssContentSize.height,2200),scale:1}});
       await writeFile(options.screenshot, Buffer.from(captured.data,"base64"));
     }
+      await evaluate("document.querySelector('#discovery').click()");
+      await until(()=>evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#approved-shares .remove-share')"));
       await evaluate("document.querySelector('#approved-shares .remove-share').click();document.querySelector('#approved-shares .remove-share').click()");
       await until(() => evaluate("document.querySelectorAll('#approved-shares li').length === 0 && document.querySelector('#source .share').options.length === 2"));
       console.log(JSON.stringify({browser:"Chrome headless",discoveryFromUI:true,credentialsCleared:true,explicitApprovalRequired:true,approvedSourceCopied:true,removalFromUI:true,mountMappingVisible:true}));
