@@ -730,6 +730,12 @@ try {
     await until(() => evaluate("innerWidth === 320 && document.documentElement.scrollWidth <= innerWidth"));
     if (!(await evaluate("(()=>{const hit=document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit');const rect=hit.getBoundingClientRect();return rect.width>=40 && rect.height>=40})()"))) throw new Error("Mobile selection target was too small.");
     if (!(await evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width===0 && document.querySelector('#mobile-source').getAttribute('aria-pressed')==='true'"))) throw new Error("Mobile source tab was not visible by default.");
+    await evaluate("document.querySelector('#source input[aria-label=\"hello-demo-b.txt 복사 선택\"]').click();document.querySelector('#mobile-target').click()");
+    if (!(await evaluate("source.selected.size===2 && document.querySelector('#mobile-source').textContent.includes('2') && !document.querySelector('#copy').disabled"))) throw new Error("Mobile destination tab did not preserve multiple selections.");
+    await evaluate("document.querySelector('#copy').click()");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden && document.querySelectorAll('#copy-preview li').length===2"));
+    await evaluate("document.querySelector('#copy-cancel').click();document.querySelector('#mobile-source').click()");
+    if (!(await evaluate("source.selected.size===2 && document.querySelector('#copy-confirmation').hidden"))) throw new Error("Cancelling mobile copy lost the selection.");
     await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click();document.querySelector('#mobile-target').click()");
     if (!(await evaluate("document.querySelector('#source').getBoundingClientRect().width===0 && document.querySelector('#target').getBoundingClientRect().width>0 && document.querySelector('#mobile-target').getAttribute('aria-pressed')==='true' && document.querySelector('#mobile-source').textContent.includes('1') && !document.querySelector('#copy').disabled"))) throw new Error("Mobile destination tab did not preserve the selected file.");
     await evaluate("document.querySelector('#copy').click()");
@@ -746,7 +752,7 @@ try {
     catch(error) { console.error(await evaluate("JSON.stringify({last:lastFocusedPane,active:document.activeElement?.tagName,src:document.querySelector('#source').getBoundingClientRect().width,dst:document.querySelector('#target').getBoundingClientRect().width,tab:document.querySelector('#mobile-target').getAttribute('aria-pressed'),inner:innerWidth,media:matchMedia('(max-width:720px)').matches})")); throw error; }
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await until(()=>evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width>0"));
-    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");
