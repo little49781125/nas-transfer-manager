@@ -42,6 +42,7 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             large.mkdir()
             for index in range(510):
                 (large / f"item-{index:04}.txt").touch()
+            (root / "demo-a" / "fixtures" / ("long-name-" + "a" * 100 + ".txt")).touch()
         for name, data, modified in [("sort-small.bin", b"a", 1700000000), ("sort-large.bin", b"abcd", 1700000300)]:
             fixture = root / "demo-a" / "fixtures" / name
             fixture.write_bytes(data)

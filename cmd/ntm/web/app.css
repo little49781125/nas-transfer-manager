@@ -101,7 +101,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .copy-rate-control { max-width: 230px; margin-bottom: 6px; }
 .copy-confirmation > p, .copy-confirmation > ul, .copy-confirmation > .header-actions { margin: 10px 16px; }
 #copy-preview { max-height: 140px; overflow: auto; overflow-wrap: anywhere; }
-.row span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.row span:first-child { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .empty, .notice, .error { padding: 10px 6px; color: var(--muted); font-size: .9rem; }
 .notice:empty, .error:empty { display: none; }
 .notice { overflow-wrap: anywhere; }
