@@ -93,6 +93,7 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                                input=json.dumps(payload).encode(),check=True,timeout=60)
                 for node in ["demo-a","demo-b"]:
                     assert hash_file(downloads/f"hello-{node}.txt")==hash_file(root/node/"fixtures"/f"hello-{node}.txt")
+                assert hash_file(root / "demo-b" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
             assert [hash_file(source) for source in sources]==hashes
             summary={"local_and_remote_download":True,"downloaded_sha256":hashes,"single_range_verified":True,
                      "weak_if_range_restarts_full_response":True,"head_and_conditional_verified":True,

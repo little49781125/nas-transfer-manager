@@ -98,7 +98,11 @@
         </div>
         <ul id="connection-list" aria-label="등록한 서버 상태"></ul>
       </section>
-      <div class="panes">
+      <div class="mobile-panes" role="group" aria-label="파일 창 선택">
+        <button id="mobile-source" class="quiet" type="button" aria-controls="source" aria-pressed="true">파일</button>
+        <button id="mobile-target" class="quiet" type="button" aria-controls="target" aria-pressed="false">저장할 폴더</button>
+      </div>
+      <div class="panes" data-mobile-pane="source">
         <section class="pane" id="source" aria-labelledby="source-title">
           <div class="pane-heading"><h2 id="source-title">파일</h2><button class="quiet search-open">파일 찾기</button></div>
           <div class="selectors"><label>서버 선택<select class="node"></select></label><label>공유 폴더<select class="share"></select></label></div>

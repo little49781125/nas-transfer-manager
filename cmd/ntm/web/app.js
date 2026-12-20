@@ -51,6 +51,26 @@ function pane(id) {
 }
 const source = pane("source");
 const target = pane("target");
+const narrowView = matchMedia("(max-width: 720px)");
+let lastFocusedPane = "source";
+source.root.addEventListener("focusin", () => { lastFocusedPane = "source"; });
+target.root.addEventListener("focusin", () => { lastFocusedPane = "target"; });
+
+function selectMobilePane(name) {
+  if (name !== "source" && name !== "target") return;
+  lastFocusedPane = name;
+  const hiddenPane = name === "source" ? target.root : source.root;
+  document.querySelector(".panes").dataset.mobilePane = name;
+  byId("mobile-source").setAttribute("aria-pressed", String(name === "source"));
+  byId("mobile-target").setAttribute("aria-pressed", String(name === "target"));
+  if (active && narrowView.matches && hiddenPane.contains(document.activeElement)) byId("mobile-" + name).focus();
+}
+
+byId("mobile-source").addEventListener("click", () => selectMobilePane("source"));
+byId("mobile-target").addEventListener("click", () => selectMobilePane("target"));
+narrowView.addEventListener("change", event => {
+  if (event.matches) selectMobilePane(lastFocusedPane);
+});
 
 function pathURL(route, parameters) {
   return route + "?" + new URLSearchParams(parameters);
@@ -116,6 +136,8 @@ function showLogin() {
   byId("discovery-message").textContent = "";
   ++discoveryToken;
   byId("connection-settings").hidden = true;
+  lastFocusedPane = "source";
+  selectMobilePane("source");
   ++settingsToken; ++pasteGeneration;
   pairIdentity = null;
   byId("peer-identity").value = "";
@@ -226,6 +248,7 @@ function updateCopy() {
     folderTarget = null;
     byId("folder-form").hidden = true;
   }
+  byId("mobile-source").textContent = source.selected.size ? "파일 · " + source.selected.size : "파일";
   const sourceReady = !source.pageLoading && /^[a-f0-9]{64}$/.test(source.identity);
   const writable = !target.pageLoading && target.destinationState === "ready" && target.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(target.identity);
   copyButton.disabled = !active || copyPending || uploadPending || Boolean(copyRecovery) || source.selected.size === 0 || !sourceReady || !writable;
@@ -825,6 +848,7 @@ async function openDiscoveredShare(id, token) {
         source.share.value === id && source.path === "." && !source.searchInfo &&
         source.identity?.length === 64 && Array.isArray(source.entries)) {
       byId("discovery-panel").hidden = true;
+      selectMobilePane("source");
       source.root.parentElement.scrollIntoView({block:"start"});
     } else if (loaded === false && active && token === discoveryToken && source.node.value === localNode &&
         source.path === "." && (!source.share.value || source.share.value === id)) {
