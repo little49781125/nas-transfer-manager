@@ -612,6 +612,11 @@ try {
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
+    if (!(await evaluate("(()=>{const hit=document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit');const rect=hit.getBoundingClientRect();return rect.width>=40 && rect.height>=40})()"))) throw new Error("Folder selection touch target was too small.");
+    await evaluate("document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit').click()");
+    if (!(await evaluate("source.path==='.' && source.selected.has('nested') && document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').checked"))) throw new Error("Folder selection did not work from the larger hit area.");
+    await evaluate("document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit').click()");
+    if (!(await evaluate("source.path==='.' && source.selected.size===0"))) throw new Error("Folder selection did not clear.");
     await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-a.txt').click()");
     if (!(await evaluate("source.selected.size===1 && !document.querySelector('#swap-panes').disabled"))) throw new Error("Swap was unavailable for the two open folders.");
     await evaluate("document.querySelector('#swap-panes').click()");
@@ -704,7 +709,13 @@ try {
     await until(() => evaluate("source.entries !== null && source.node.value==='demo-b' && source.share.value==='fixtures'"));
     const pending = await request("Runtime.evaluate",{expression:"(async()=>{window.releaseOpen();await window.pendingOpen;window.fetch=window.originalFetch;return !document.querySelector('#discovery-panel').hidden && source.node.value==='demo-b' && source.share.value==='fixtures' && source.entries!==null})()",awaitPromise:true,returnByValue:true});
     if (pending.exceptionDetails || !pending.result.value) throw new Error("A stale share request changed the chosen server.");
-    await evaluate("document.querySelector('#discovery-panel').hidden=true");
+    await evaluate("document.querySelector('#discovery-panel').hidden=true;window.originalFetch=window.fetch;window.fetch=async (...args)=>{const response=await window.originalFetch(...args);if(typeof args[0]==='string' && args[0].startsWith('/api/shares?') && new URL(args[0],location.href).searchParams.get('node')==='demo-a'){const shares=await response.json();for(let i=0;i<6;i++)shares.push({id:'example'+i,name:'Example '+i,writable:false});return new Response(JSON.stringify(shares),{status:200,headers:{'Content-Type':'application/json'}})}return response};source.node.value='demo-a';source.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.entries!==null && source.share.options.length===8 && document.querySelector('#source .share-shortcuts').children.length===0"));
+    if (!(await evaluate("[...source.share.options].some(option=>option.value==='received') && document.querySelector('#source .share-shortcuts').getBoundingClientRect().height===0"))) throw new Error("Many shares were hidden or crowded the browser.");
+    await evaluate("source.share.value='received';source.share.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.entries!==null && source.share.value==='received'"));
+    await evaluate("window.fetch=window.originalFetch;source.node.value='demo-b';source.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.entries!==null && source.share.value==='fixtures' && document.querySelector('#source .share-shortcuts').children.length===2"));
     if (options.screenshot) {
       const layout = await request("Page.getLayoutMetrics");
       const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
@@ -715,7 +726,10 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
+    await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await until(() => evaluate("innerWidth === 320 && document.documentElement.scrollWidth <= innerWidth"));
+    if (!(await evaluate("(()=>{const hit=document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit');const rect=hit.getBoundingClientRect();return rect.width>=40 && rect.height>=40})()"))) throw new Error("Mobile selection target was too small.");
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

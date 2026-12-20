@@ -5,6 +5,7 @@
 - Simplify the file browser, allow swapping the two panes, and add independent back/forward navigation across folders, shares, servers and search results. Remove the text-preview UI; file previews and archives are outside the current scope.
 - Show recent copy speed and the estimated remaining transfer time.
 - Simplify copying and pasting server connection information while requiring fingerprint confirmation.
+- Expand the folder-selection touch target and keep large shared-folder lists compact.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
 - Active copies save recent progress so an unexpected receiver restart can display it while the job waits for the user to resume. The resumed copy verifies its stored chunks before continuing.

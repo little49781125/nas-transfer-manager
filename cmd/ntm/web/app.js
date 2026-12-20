@@ -362,7 +362,10 @@ function renderFiles(panel, preserveSelection = false) {
         checkbox.type = "checkbox"; checkbox.className = "select-file";
         checkbox.setAttribute("aria-label",label + " 복사 선택");
         checkbox.addEventListener("change",()=>selectEntry(panel,item,"toggle"));
-        row.append(checkbox);
+        const hitArea = document.createElement("label");
+        hitArea.className = "select-file-hit";
+        hitArea.append(checkbox);
+        row.append(hitArea);
       }
       const button = document.createElement("button");
       button.className = "row";
@@ -570,7 +573,9 @@ async function loadShares(panel, historyLocation = null) {
       if (writable) panel.share.value = writable.id;
     }
     panel.filter.value = "";
-    panel.root.querySelector(".share-shortcuts").replaceChildren(...data.map(share => {
+    // The selector remains complete; avoid an unbounded wall of duplicate shortcuts.
+    const shortcuts = data.length <= 5 ? data : [];
+    panel.root.querySelector(".share-shortcuts").replaceChildren(...shortcuts.map(share => {
       const button = element("button","📁 " + shareLabel(share),"quiet");
       button.type = "button"; button.dataset.share = share.id;
       button.addEventListener("click",()=>{
