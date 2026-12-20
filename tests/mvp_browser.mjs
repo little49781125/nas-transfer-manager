@@ -614,6 +614,11 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
     if (!(await evaluate("size(0)==='0 B' && size(1024)==='1.0 KB' && size(1024**2)==='1.0 MB' && size(1024**3)==='1.0 GB' && size(1024**4)==='1.0 TB' && size(1024**5)==='1.0 PB'"))) throw new Error("File-size units were incorrect.");
     if (!(await evaluate("/2023/.test([...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-date').textContent) && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-size').textContent==='1 B' && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-large.bin').querySelector('.file-size').textContent==='4 B' && document.querySelectorAll('#target .column-sort').length===3"))) throw new Error("File sizes, dates or column headers were missing.");
+    await evaluate("document.querySelector('#source .row').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true}))");
+    if (!(await evaluate("source.selected.size===source.visibleEntries.length && source.selected.size>0"))) throw new Error("Ctrl+A did not select the visible files.");
+    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+    if (!(await evaluate("source.selected.size===0"))) throw new Error("Escape did not clear the file selection.");
+    if (!(await evaluate("(()=>{const input=document.querySelector('#source .file-filter');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented && source.selected.size===0})()"))) throw new Error("Ctrl+A interfered with text editing.");
     await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
     if (!(await evaluate("source.sort.value==='size' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') && target.sort.value==='name'"))) throw new Error("Descending size sorting or pane independence failed.");
     await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
@@ -626,6 +631,7 @@ try {
     if (!(await evaluate("source.sort.value==='name' && document.querySelector('#source .column-sort[data-column=name]').getAttribute('aria-label').includes('오름차순')"))) throw new Error("Name sort header was not updated.");
     await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='large-list').click()");
     await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
+    if (!(await evaluate("(()=>{const row=document.querySelector('#source .row');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});row.dispatchEvent(event);return event.defaultPrevented && source.selected.size===0 && document.querySelector('#notice').textContent.includes('100개')})()"))) throw new Error("Ctrl+A bypassed the selection limit.");
     await evaluate("source.list.scrollTop=1000;source.list.dispatchEvent(new Event('scroll'));window.savedHistoryScroll=source.list.scrollTop;document.querySelector('#source .up').click()");
     await until(()=>evaluate("source.entries!==null && source.path==='.'"));
     await evaluate("document.querySelector('#source .history-back').click()");

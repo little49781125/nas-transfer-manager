@@ -1257,6 +1257,17 @@ for (const panel of [source, target]) {
     if (panel.pageError || panel.list.clientHeight <= 0 || panel.list.scrollHeight <= panel.list.clientHeight) return;
     if (panel.list.scrollHeight - panel.list.scrollTop - panel.list.clientHeight <= 120) void moreFiles(panel);
   }, {passive:true});
+  panel.list.addEventListener("keydown", event => {
+    if (panel !== source || !active || copyPending || event.altKey || event.shiftKey) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      if (!byId("select-visible").disabled) byId("select-visible").click();
+      else if (source.visibleEntries.length > selectionLimit) notice.textContent = "한 번에 100개까지 선택할 수 있습니다.";
+    } else if (!event.ctrlKey && !event.metaKey && event.key === "Escape" && source.selected.size) {
+      event.preventDefault();
+      byId("clear-selection").click();
+    }
+  });
   panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));
   panel.root.querySelector(".history-forward").addEventListener("click", () => travelHistory(panel,1));
   panel.root.addEventListener("keydown", event => {
