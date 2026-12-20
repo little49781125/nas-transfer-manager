@@ -9,6 +9,7 @@
 - On narrow screens, switch between file and destination panes while keeping the selected files.
 - Show file sizes and modification dates in sortable browser columns.
 - Load the next page when scrolling through a large folder, preserving selection and position.
+- Keep the server list compact while retaining per-server connection details and removal confirmation.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
 - Active copies save recent progress so an unexpected receiver restart can display it while the job waits for the user to resume. The resumed copy verifies its stored chunks before continuing.

@@ -36,6 +36,7 @@
 !/tests/compose_pair_smoke.py
 !/tests/upload_smoke.py
 !/tests/tree_smoke.py
+!/tests/three_node_smoke.py
 !/tests/download_smoke.py
 !/docs/
 /docs/*

@@ -43,6 +43,8 @@ Python3.10+, Node.js24+ and Chrome are needed. Use absolute browser paths. On Wi
 
 Other portable scripts cover uploads, folder trees and downloads. Read their CLI usage before running. Do not run scripts from an issue against your real NAS.
 
+For a three-node loopback browser test, run `python tests/three_node_smoke.py --ntm ./ntm --demo ./ntm-demo --browser-node /path/to/node --chrome /path/to/chrome`. With Python 3.11 or later, it starts three disposable processes, registers all six peer directions and copies both ways between nodes B and C from node A's UI at a 320px viewport. It checks the resulting files with independent SHA-256 calculations and cleans up the fixtures. It does not validate three physical NAS devices.
+
 The folder-readiness option checks an actual writable target, requests a legacy-format listing with the readiness field omitted, and confirms browsing still works while destination actions remain disabled. Other denial states use DOM-only fixtures. Separate Linux tests exercise actual permission failures and a read-only container filesystem; neither is a test of the Synology ACL enforcement module.
 
 ## Observed scope

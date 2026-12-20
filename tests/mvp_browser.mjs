@@ -904,6 +904,26 @@ try {
       await evaluate("document.querySelector('#approved-shares .remove-share').click();document.querySelector('#approved-shares .remove-share').click()");
       await until(() => evaluate("document.querySelectorAll('#approved-shares li').length === 0 && document.querySelector('#source .share').options.length === 2"));
       console.log(JSON.stringify({browser:"Chrome headless",discoveryFromUI:true,credentialsCleared:true,explicitApprovalRequired:true,approvedSourceCopied:true,removalFromUI:true,mountMappingVisible:true}));
+  } else if (options.threeNodeMode) {
+    if (!(await evaluate("['demo-a','demo-b','demo-c'].every(id=>[...document.querySelector('#source .node').options].some(option=>option.value===id))"))) throw new Error("Three servers were not available in the browser.");
+    await evaluate("document.querySelector('#connections').click()");
+    await until(()=>evaluate("['demo-b','demo-c'].every(id=>document.querySelector('#connection-list li[data-node='+id+']')?.dataset.state==='connected')"));
+    if (!(await evaluate("[...document.querySelectorAll('#connection-list li[data-node]')].every(row=>!row.querySelector('.peer-details').open)"))) throw new Error("Server details were not compact.");
+    await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await until(()=>evaluate("innerWidth===320 && document.documentElement.scrollWidth<=innerWidth"));
+    await evaluate("document.querySelector('#connections').click();document.querySelector('#mobile-source').click();source.node.value='demo-b';source.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.entries!==null && source.node.value==='demo-b' && source.share.value==='fixtures'"));
+    await evaluate("document.querySelector('#mobile-target').click();target.node.value='demo-c';target.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.entries!==null && target.node.value==='demo-c' && target.share.value==='received'"));
+    await evaluate("document.querySelector('#mobile-source').click();[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click();document.querySelector('#mobile-target').click();document.querySelector('#copy').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('hello-demo-b.txt') && row.textContent.includes('검증 완료'))"));
+    await evaluate("document.querySelector('#mobile-source').click();source.node.value='demo-c';source.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.entries!==null && source.node.value==='demo-c' && source.share.value==='fixtures'"));
+    await evaluate("document.querySelector('#mobile-target').click();target.node.value='demo-b';target.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.entries!==null && target.node.value==='demo-b' && target.share.value==='received'"));
+    await evaluate("document.querySelector('#mobile-source').click();[...document.querySelectorAll('#source .row')].find(row=>row.title==='third-node.txt').click();document.querySelector('#mobile-target').click();document.querySelector('#copy').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('third-node.txt') && row.textContent.includes('검증 완료'))"));
+    console.log(JSON.stringify({browser:"Chrome headless",threeRealLocalNodes:true,compactPeerList:true,thirdNodeTransfersBothDirections:true,mobileWidth:320}));
   } else if (options.pairIdentity) {
     await evaluate("document.querySelector('#connections').click()");
     await until(() => evaluate("document.querySelector('#local-identity').value.includes('demo-a')"));
@@ -930,13 +950,33 @@ try {
     await until(() => evaluate("Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state === 'connected'"));
     };
     await registerFromUI(true);
+    if (!(await evaluate("(()=>{const row=document.querySelector('#connection-list li[data-node=demo-b]');return row.querySelector('.connection-state').textContent==='연결됨' && !row.querySelector('.peer-details').open})()"))) throw new Error("Peer list was not compact.");
+    await evaluate("window.originalPeerFetch=window.fetch;window.fetch=async (...args)=>{const url=new URL(args[0],location.href);if(url.pathname==='/api/settings'){const response=await window.originalPeerFetch(...args), settings=await response.json();for(const id of ['demo-c','demo-d'])settings.peers.push({id,origin:'https://127.0.0.1:1',fingerprint:'a'.repeat(64),removable:false});return new Response(JSON.stringify(settings),{status:200,headers:{'Content-Type':'application/json'}})}if(url.pathname==='/api/peers/status' && ['demo-c','demo-d'].includes(url.searchParams.get('node')))return new Response(JSON.stringify({state:'unavailable'}),{status:200,headers:{'Content-Type':'application/json'}});return window.originalPeerFetch(...args)};loadConnectionSettings()");
+    await until(()=>evaluate("document.querySelectorAll('#connection-list li[data-node]').length===3 && document.querySelector('#connection-list li[data-node=demo-d]')?.dataset.state==='unavailable'"));
+    if (!(await evaluate("[...document.querySelectorAll('#connection-list li[data-node]')].every(row=>!row.querySelector('.peer-details').open)"))) throw new Error("Multiple server details were not compact.");
+    if (options.pairScreenshot) {
+      await evaluate("document.querySelector('#connection-settings').scrollIntoView({block:'start'})");
+      const shot=await request('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});
+      await writeFile(options.pairScreenshot,Buffer.from(shot.data,'base64'));
+    }
+    await evaluate("window.fetch=window.originalPeerFetch;loadConnectionSettings()");
+    await until(()=>evaluate("document.querySelectorAll('#connection-list li[data-node]').length===1 && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state==='connected'"));
+    await evaluate("document.querySelector('#connection-list .peer-details').open=true");
+    if (!(await evaluate("document.querySelector('#connection-list .peer-fingerprint').textContent.includes(" + JSON.stringify(options.pairIdentity.fingerprint) + ") && document.querySelector('#connection-list .peer-details').open"))) throw new Error("Peer verification details were unavailable.");
     await evaluate("document.querySelector('#connection-list .remove-peer').click()");
-    if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent === '지문 확인 후 해제'"))) throw new Error("Peer removal confirmation was missing.");
-    await evaluate("document.querySelector('#connection-list .remove-peer').click()");
+    if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent === '해제 확인'"))) throw new Error("Peer removal confirmation was missing.");
+    await evaluate("document.querySelector('#connection-list .peer-details').open=false");
+    await until(()=>evaluate("document.querySelector('#connection-list .remove-peer').textContent==='등록 해제'"));
+    await evaluate("document.querySelector('#connection-list .peer-details').open=true;document.querySelector('#connection-list .remove-peer').click();document.querySelector('#connection-list .peer-details summary').click();document.querySelector('#connection-list .peer-details summary').click()");
+    if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent==='등록 해제'"))) throw new Error("Rapid collapse kept removal confirmation armed.");
+    await evaluate("document.querySelector('#connection-list .remove-peer').click();document.querySelector('#connection-list .remove-peer').click()");
     await until(() => evaluate("!Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && !document.querySelector('#connection-list li[data-node=demo-b]')"));
     await registerFromUI();
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth"));
+    await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await evaluate("document.querySelector('#connection-list .peer-details').open=true");
+    await until(()=>evaluate("innerWidth===320 && document.documentElement.scrollWidth<=innerWidth && document.querySelector('#connection-list .peer-details').open"));
     await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:()=>new Promise(resolve=>window.resolveLogoutClipboard=resolve)}});document.querySelector('#paste-peer').click()");
     await until(()=>evaluate("typeof window.resolveLogoutClipboard === 'function'"));
     await evaluate("document.querySelector('#logout').click()");
@@ -944,7 +984,7 @@ try {
     await evaluate("window.resolveLogoutClipboard('오래된 연결 정보')");
     await setTimeout(100);
     if (!(await evaluate("document.querySelector('#peer-identity').value === '' && document.querySelector('#register-peer').disabled"))) throw new Error("Clipboard response repopulated the logged-out form.");
-    console.log(JSON.stringify({browser:"Chrome headless",registrationFromUI:true, clipboardPasteAndFallback:true, staleClipboardIgnored:true, oversizeClipboardRejected:true, mobileWidth:390, clearOnLogout:true, fingerprintConfirmationRequired:true,removalAndReregistrationFromUI:true,authenticatedPeerConnected:true}));
+    console.log(JSON.stringify({browser:"Chrome headless",registrationFromUI:true, compactMultipleServers:true, removalConfirmationResets:true, clipboardPasteAndFallback:true, staleClipboardIgnored:true, oversizeClipboardRejected:true, mobileWidths:[320,390], clearOnLogout:true, fingerprintConfirmationRequired:true,removalAndReregistrationFromUI:true,authenticatedPeerConnected:true}));
   } else {
   await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");

@@ -1022,15 +1022,25 @@ async function loadConnectionSettings() {
     const rows = settings.peers.map(peer => {
       const row = element("li", "");
       row.dataset.node = peer.id;
-      row.append(element("strong", peer.id + " · " + peer.origin), element("p", "SHA-256 " + peer.fingerprint, "job-detail"), element("p", "연결 확인 중", "connection-state muted"));
+      row.append(element("strong", peer.id), element("p", "연결 확인 중", "connection-state muted"));
+      const details = element("details", "", "peer-details");
+      const summary = element("summary", "연결 정보");
+      summary.setAttribute("aria-label", peer.id + " 연결 정보");
+      details.append(summary, element("p", peer.origin, "job-detail"), element("p", "확인값 " + peer.fingerprint, "job-detail peer-fingerprint"));
+      row.append(details);
       if (peer.removable) {
         const remove = element("button", "등록 해제", "quiet remove-peer");
+        const warning = element("p", "연결만 해제됩니다. 파일과 작업 기록은 유지됩니다.", "job-detail");
+        warning.hidden = true;
         let confirmed = false;
+        const resetConfirmation = () => { confirmed = false; remove.textContent = "등록 해제"; warning.hidden = true; };
+        details.querySelector("summary").addEventListener("click", () => { if (details.open) resetConfirmation(); });
+        details.addEventListener("toggle", () => { if (!details.open) resetConfirmation(); });
         remove.addEventListener("click", async () => {
           if (!confirmed) {
             confirmed = true;
-            remove.textContent = "지문 확인 후 해제";
-            row.append(element("p", "위 서버와 인증서 지문을 확인하고 다시 누르세요. 연결 등록만 해제하며 파일과 작업 기록은 보존합니다.", "job-detail"));
+            remove.textContent = "해제 확인";
+            warning.hidden = false;
             return;
           }
           remove.disabled = true;
@@ -1047,8 +1057,8 @@ async function loadConnectionSettings() {
             await loadConnectionSettings();
           }
         });
-        row.append(remove);
-      } else row.append(element("p", "설정 파일에서 등록한 서버입니다.", "muted"));
+        details.append(remove, warning);
+      } else details.append(element("p", "설정 파일에서 등록한 서버입니다.", "muted"));
       return row;
     });
     list.replaceChildren(...(rows.length ? rows : [element("li", "등록된 상대 서버가 없습니다.", "empty")]));
@@ -1057,7 +1067,7 @@ async function loadConnectionSettings() {
       try {
         const result = await api(pathURL("/api/peers/status", { node: peer.id }));
         if (!active || token !== settingsToken) return;
-        status.textContent = ({connected: "인증된 연결", draining: "등록 해제 대기 · 새 통신 차단 중", unavailable: "연결할 수 없음 · 상대 서버의 역방향 등록도 확인하세요.", identity_mismatch: "서버 정보 불일치 · 등록 정보를 확인하세요."})[result.state] || "상태 확인 실패";
+        status.textContent = ({connected: "연결됨", draining: "연결 해제 중", unavailable: "연결할 수 없음", identity_mismatch: "서버 확인값이 다릅니다."})[result.state] || "상태 확인 실패";
         rows[index].dataset.state = result.state;
       } catch (error) {
         if (active && token === settingsToken) status.textContent = error.message;
