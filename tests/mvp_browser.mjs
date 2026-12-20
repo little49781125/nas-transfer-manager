@@ -681,6 +681,21 @@ try {
     target.destinationState=window.savedDestinationState;updateCopy();`);
     await setTimeout(150);
     if (!(await evaluate("window.dragRequests===0"))) throw new Error("External, stale or file-target drag created a copy.");
+    await evaluate(`window.delayedDragFetch=window.fetch;window.releaseDragListing=null;
+      window.fetch=(url,options)=>{
+        const parsed=typeof url==='string'?new URL(url,location.href):null;
+        if(parsed?.pathname==='/api/files' && parsed.searchParams.get('node')==='demo-b' && parsed.searchParams.get('path')==='archive')
+          return new Promise((resolve,reject)=>{window.releaseDragListing=()=>window.delayedDragFetch(url,options).then(resolve,reject)});
+        return window.delayedDragFetch(url,options);
+      };
+      syntheticDrag('drag-root.txt',[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive'));`);
+    await until(()=>evaluate("typeof window.releaseDragListing==='function'"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='drag-folder.txt').click();window.fetch=window.delayedDragFetch;window.releaseDragListing()");
+    await until(()=>evaluate("target.path==='archive' && target.entries!==null && !target.pageLoading"));
+    await setTimeout(150);
+    if (!(await evaluate("window.dragRequests===0"))) throw new Error("Changed selection was copied after delayed folder loading.");
+    await evaluate("document.querySelector('#target .up').click()");
+    await until(()=>evaluate("target.path==='.' && target.destinationState==='ready' && target.entries!==null"));
     await evaluate("window.fetch=window.dragFetch;clearFileSelection(source);updateSelection(source);document.querySelector('#source input[aria-label=\"drag-root.txt 복사 선택\"]').click();document.querySelector('#source input[aria-label=\"drag-folder.txt 복사 선택\"]').click();syntheticDrag('drag-root.txt',document.querySelector('#target .files'))");
     await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden && document.querySelectorAll('#copy-preview li').length===2"));
     await evaluate("document.querySelector('#copy-cancel').click();clearFileSelection(source);updateSelection(source)");
