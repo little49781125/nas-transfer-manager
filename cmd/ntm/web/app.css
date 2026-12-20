@@ -76,7 +76,15 @@ button:disabled { opacity: .55; cursor: default; }
 #folder-form label { flex: 1; min-width: 120px; }
 ul { margin: 0; padding: 0; list-style: none; }
 .files { min-height: 280px; max-height: 440px; overflow: auto; padding: 4px 8px; }
-.row { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left; background: transparent; border: 1px solid transparent; color: var(--ink); }
+.file-columns { display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--line); }
+#source .file-columns::before { content: ""; flex: 0 0 44px; }
+.file-column-grid, .row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 65px; gap: 8px; align-items: center; }
+.file-column-grid { flex: 1; min-width: 0; padding: 0 13px; }
+.column-sort { min-width: 0; padding: 7px 0; border: 0; background: transparent; color: var(--muted); text-align: left; font-size: .8rem; }
+.column-sort[data-column="size"] { text-align: right; }
+.row { width: 100%; text-align: left; background: transparent; border: 1px solid transparent; color: var(--ink); }
+.file-date { color: var(--muted); font-size: .8rem; white-space: nowrap; }
+.file-size { text-align: right; white-space: nowrap; }
 .row:hover { background: #eff5f6; }
 .row.selected { background: #d9f0eb; border-color: #a6d4ca; }
 .files li { display: flex; align-items: center; gap: 4px; }
@@ -121,6 +129,8 @@ progress { width: 100%; accent-color: var(--accent); height: 6px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 720px) {
   .panes, .connection-columns { grid-template-columns: minmax(0, 1fr); }
+  .file-column-grid, .row { grid-template-columns: minmax(0, 1fr) 65px; }
+  .column-sort[data-column="modified"], .file-date { display: none; }
   .mobile-panes { display: flex; gap: 8px; margin-bottom: 10px; }
   .mobile-panes button { flex: 1; min-width: 0; }
   .mobile-panes button[aria-pressed="true"] { color: #155b51; background: #e6f3ef; border-color: #82bdad; font-weight: 650; }

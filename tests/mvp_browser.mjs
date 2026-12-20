@@ -612,6 +612,18 @@ try {
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
+    if (!(await evaluate("size(0)==='0 B' && size(1024)==='1.0 KB' && size(1024**2)==='1.0 MB' && size(1024**3)==='1.0 GB' && size(1024**4)==='1.0 TB' && size(1024**5)==='1.0 PB'"))) throw new Error("File-size units were incorrect.");
+    if (!(await evaluate("/2023/.test([...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-date').textContent) && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-size').textContent==='1 B' && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-large.bin').querySelector('.file-size').textContent==='4 B' && document.querySelectorAll('#target .column-sort').length===3"))) throw new Error("File sizes, dates or column headers were missing.");
+    await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
+    if (!(await evaluate("source.sort.value==='size' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') && target.sort.value==='name'"))) throw new Error("Descending size sorting or pane independence failed.");
+    await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
+    if (!(await evaluate("source.sort.value==='size-asc' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin')"))) throw new Error("Ascending size sorting failed.");
+    await evaluate("document.querySelector('#source .column-sort[data-column=modified]').click()");
+    if (!(await evaluate("source.sort.value==='modified' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin')"))) throw new Error("Newest-first sorting failed.");
+    await evaluate("document.querySelector('#source .column-sort[data-column=modified]').click()");
+    if (!(await evaluate("source.sort.value==='modified-asc' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin')"))) throw new Error("Oldest-first sorting failed.");
+    await evaluate("document.querySelector('#source .column-sort[data-column=name]').click()");
+    if (!(await evaluate("source.sort.value==='name' && document.querySelector('#source .column-sort[data-column=name]').getAttribute('aria-label').includes('오름차순')"))) throw new Error("Name sort header was not updated.");
     if (!(await evaluate("(()=>{const hit=document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit');const rect=hit.getBoundingClientRect();return rect.width>=40 && rect.height>=40})()"))) throw new Error("Folder selection touch target was too small.");
     await evaluate("document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').closest('.select-file-hit').click()");
     if (!(await evaluate("source.path==='.' && source.selected.has('nested') && document.querySelector('#source input[aria-label=\"nested 복사 선택\"]').checked"))) throw new Error("Folder selection did not work from the larger hit area.");
@@ -736,10 +748,12 @@ try {
     await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden && document.querySelectorAll('#copy-preview li').length===2"));
     await evaluate("document.querySelector('#copy-cancel').click();document.querySelector('#mobile-source').click()");
     if (!(await evaluate("source.selected.size===2 && document.querySelector('#copy-confirmation').hidden"))) throw new Error("Cancelling mobile copy lost the selection.");
-    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click();document.querySelector('#mobile-target').click()");
+    await evaluate("window.expectedMobileSize=[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').querySelector('.file-size').textContent;[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click();document.querySelector('#mobile-target').click()");
     if (!(await evaluate("document.querySelector('#source').getBoundingClientRect().width===0 && document.querySelector('#target').getBoundingClientRect().width>0 && document.querySelector('#mobile-target').getAttribute('aria-pressed')==='true' && document.querySelector('#mobile-source').textContent.includes('1') && !document.querySelector('#copy').disabled"))) throw new Error("Mobile destination tab did not preserve the selected file.");
     await evaluate("document.querySelector('#copy').click()");
     await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('hello-demo-b.txt') && row.textContent.includes('검증 완료'))"));
+    await evaluate("document.querySelector('#target .reload-files').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#target .row')].some(row=>row.title==='hello-demo-b.txt' && row.querySelector('.file-size').textContent===window.expectedMobileSize)"));
     await evaluate("document.querySelector('#mobile-source').click()");
     if (!(await evaluate("source.selected.size===1 && document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width===0"))) throw new Error("Returning to mobile source lost its selection.");
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
@@ -752,7 +766,7 @@ try {
     catch(error) { console.error(await evaluate("JSON.stringify({last:lastFocusedPane,active:document.activeElement?.tagName,src:document.querySelector('#source').getBoundingClientRect().width,dst:document.querySelector('#target').getBoundingClientRect().width,tab:document.querySelector('#mobile-target').getAttribute('aria-pressed'),inner:innerWidth,media:matchMedia('(max-width:720px)').matches})")); throw error; }
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await until(()=>evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width>0"));
-    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

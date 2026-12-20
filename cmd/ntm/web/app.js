@@ -290,8 +290,10 @@ function updateCopy() {
 
 function size(bytes) {
   if (bytes < 1024) return bytes + " B";
-  const unit = bytes < 1024 ** 2 ? 1024 : bytes < 1024 ** 3 ? 1024 ** 2 : 1024 ** 3;
-  return (bytes / unit).toFixed(1) + ({1024: " KB", 1048576: " MB", 1073741824: " GB"}[unit]);
+  const unit = bytes < 1024 ** 2 ? 1024 : bytes < 1024 ** 3 ? 1024 ** 2 :
+    bytes < 1024 ** 4 ? 1024 ** 3 : bytes < 1024 ** 5 ? 1024 ** 4 : 1024 ** 5;
+  const labels = {1024:" KB", 1048576:" MB", 1073741824:" GB", 1099511627776:" TB", 1125899906842624:" PB"};
+  return (bytes / unit).toFixed(1) + labels[unit];
 }
 
 function clearFileSelection(panel) {
@@ -346,7 +348,21 @@ function selectEntry(panel, item, mode) {
   updateSelection(panel);
 }
 
+const columnSorts = {name:["name", "name-desc"], modified:["modified", "modified-asc"], size:["size", "size-asc"]};
+const columnLabels = {name:"이름", modified:"수정한 날짜", size:"크기"};
+
+function updateSortHeaders(panel) {
+  for (const button of panel.root.querySelectorAll(".column-sort")) {
+    const column = button.dataset.column, choices = columnSorts[column];
+    const index = choices.indexOf(panel.sort.value);
+    const ascending = index >= 0 && (column === "name" ? index === 0 : index === 1);
+    button.textContent = columnLabels[column] + (index < 0 ? "" : ascending ? " ↑" : " ↓");
+    button.setAttribute("aria-label", columnLabels[column] + " 정렬" + (index < 0 ? "" : ascending ? " · 오름차순" : " · 내림차순"));
+  }
+}
+
 function renderFiles(panel, preserveSelection = false) {
+  updateSortHeaders(panel);
   if (!preserveSelection) clearFileSelection(panel);
   if (panel.entries === null) return;
   const query = panel.filter.value.normalize("NFC").toLocaleLowerCase("ko-KR");
@@ -356,8 +372,12 @@ function renderFiles(panel, preserveSelection = false) {
     if (a.dir !== b.dir) return a.dir ? -1 : 1;
     const nameOrder = collator.compare(a.name,b.name) || ((a.path || a.name) < (b.path || b.name) ? -1 : (a.path || a.name) > (b.path || b.name) ? 1 : 0);
     if (panel.sort.value === "name-desc") return -nameOrder;
-    if (panel.sort.value === "size") return (b.size - a.size) || nameOrder;
-    if (panel.sort.value === "modified") return ((Date.parse(b.modified_at) || 0) - (Date.parse(a.modified_at) || 0)) || nameOrder;
+    if (panel.sort.value === "size" || panel.sort.value === "size-asc") return (panel.sort.value === "size" ? b.size - a.size : a.size - b.size) || nameOrder;
+    if (panel.sort.value === "modified" || panel.sort.value === "modified-asc") {
+      const am = Date.parse(a.modified_at), bm = Date.parse(b.modified_at);
+      if (!Number.isFinite(am) || !Number.isFinite(bm)) return Number.isFinite(am) ? -1 : Number.isFinite(bm) ? 1 : nameOrder;
+      return (panel.sort.value === "modified" ? bm - am : am - bm) || nameOrder;
+    }
     return nameOrder;
   });
   panel.root.querySelector(".list-status").textContent = "현재 폴더 " + entries.length.toLocaleString("ko-KR") + " / " + panel.entries.length.toLocaleString("ko-KR") + "개" +
@@ -394,7 +414,8 @@ function renderFiles(panel, preserveSelection = false) {
       button.className = "row";
       button.title = label;
       button.append(element("span", (entry.dir ? "📁 " : "📄 ") + label));
-      button.append(element("span", entry.dir ? "폴더" : size(entry.size), "size"));
+      button.append(element("span", date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString("ko-KR") : "—", "file-date"));
+      button.append(element("span", entry.dir ? "폴더" : size(entry.size), "size file-size"));
       button.disabled = !entry.dir && panel !== source;
       button.addEventListener("click", event => {
         if (panel === source && (event.ctrlKey || event.metaKey || event.shiftKey)) {
@@ -1147,6 +1168,11 @@ for (const panel of [source, target]) {
   panel.root.querySelector(".search-close").addEventListener("click", () => listFiles(panel));
   panel.filter.addEventListener("input", () => renderFiles(panel));
   panel.sort.addEventListener("change", () => renderFiles(panel));
+  for (const button of panel.root.querySelectorAll(".column-sort")) button.addEventListener("click", () => {
+    const choices = columnSorts[button.dataset.column];
+    panel.sort.value = panel.sort.value === choices[0] ? choices[1] : choices[0];
+    renderFiles(panel);
+  });
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
   panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));

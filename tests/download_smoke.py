@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,6 +37,10 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 "-port-a",str(ports[0]),"-port-b",str(ports[1])],timeout=20))
         configs=list(map(Path,prepared["configs"]))
         relative="nested/자료 & sample.bin"
+        for name, data, modified in [("sort-small.bin", b"a", 1700000000), ("sort-large.bin", b"abcd", 1700000300)]:
+            fixture = root / "demo-a" / "fixtures" / name
+            fixture.write_bytes(data)
+            os.utime(fixture, (modified, modified))
         sources=[]
         for i,node in enumerate(["demo-a","demo-b"]):
             source=root/node/"fixtures"/relative

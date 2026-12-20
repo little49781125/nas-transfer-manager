@@ -7,6 +7,7 @@
 - Simplify copying and pasting server connection information while requiring fingerprint confirmation.
 - Expand the folder-selection touch target and keep large shared-folder lists compact.
 - On narrow screens, switch between file and destination panes while keeping the selected files.
+- Show file sizes and modification dates in sortable browser columns.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
 - File/folder copying, chunk checkpoints, pause/resume, persistent jobs and restart recovery.
 - Active copies save recent progress so an unexpected receiver restart can display it while the job waits for the user to resume. The resumed copy verifies its stored chunks before continuing.
