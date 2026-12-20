@@ -781,6 +781,15 @@ try {
     await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b'"));
     await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === 'nested').click()");
     await until(() => evaluate("source.entries !== null && source.path === 'nested'"));
+    await evaluate("document.querySelector('#source .row').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',altKey:true,bubbles:true,cancelable:true}))");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.path === '.'"));
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === 'nested').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested'"));
+    await evaluate("document.querySelector('#source .row').dispatchEvent(new KeyboardEvent('keydown',{key:'Backspace',bubbles:true,cancelable:true}))");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.path === '.'"));
+    await evaluate("Array.from(document.querySelectorAll('#source .row')).find(button => button.title === 'nested').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested'"));
+    if (!(await evaluate("(()=>{const input=document.querySelector('#source .file-filter');const event=new KeyboardEvent('keydown',{key:'ArrowUp',altKey:true,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented && source.path==='nested'})()"))) throw new Error("Folder shortcuts interfered with text fields.");
     await evaluate("document.querySelector('#source .history-back').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
     await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.path === '.'"));
     await evaluate("document.querySelector('#source .history-forward').click()");

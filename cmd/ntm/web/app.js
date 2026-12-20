@@ -1315,9 +1315,15 @@ for (const panel of [source, target]) {
   panel.root.querySelector(".history-back").addEventListener("click", () => travelHistory(panel,-1));
   panel.root.querySelector(".history-forward").addEventListener("click", () => travelHistory(panel,1));
   panel.root.addEventListener("keydown", event => {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ["ArrowLeft", "ArrowRight"].includes(event.key)) {
+    if (event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false])")) return;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp"].includes(event.key)) {
       event.preventDefault();
-      void travelHistory(panel, event.key === "ArrowLeft" ? -1 : 1);
+      if (event.key === "ArrowUp") panel.root.querySelector(".up").click();
+      else void travelHistory(panel, event.key === "ArrowLeft" ? -1 : 1);
+    } else if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key === "Backspace" &&
+               panel.list.contains(event.target) && !panel.root.querySelector(".history-back").disabled) {
+      event.preventDefault();
+      void travelHistory(panel, -1);
     }
   });
   panel.node.addEventListener("change", () => loadShares(panel));
