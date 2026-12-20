@@ -138,11 +138,11 @@ function updateHistoryButtons(panel) {
   panel.root.querySelector(".history-forward").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex < 0 || panel.historyIndex >= panel.history.length - 1;
 }
 
-function recordLocation(panel) {
+function recordLocation(panel, query = null) {
   if (!panel.node.value || !panel.share.value) { updateHistoryButtons(panel); return; }
-  const location = {node: panel.node.value, share: panel.share.value, path: panel.path};
+  const location = {node: panel.node.value, share: panel.share.value, path: panel.path, query};
   const current = panel.history[panel.historyIndex];
-  if (!current || current.node !== location.node || current.share !== location.share || current.path !== location.path) {
+  if (!current || current.node !== location.node || current.share !== location.share || current.path !== location.path || current.query !== location.query) {
     panel.history.splice(panel.historyIndex + 1);
     panel.history.push(location);
     if (panel.history.length > 100) panel.history.shift();
@@ -173,7 +173,8 @@ async function travelHistory(panel, delta) {
   } else {
     panel.share.value = location.share;
     panel.path = location.path;
-    await listFiles(panel);
+    if (location.query !== null) await searchFiles(panel, location.query);
+    else await listFiles(panel);
   }
 }
 
@@ -496,7 +497,11 @@ async function searchFiles(panel, query) {
   resetPages(panel);
   clearFileSelection(panel);
   panel.root.querySelector(".search-form").hidden = false;
+  panel.root.querySelector(".search-query").value = query;
   panel.root.querySelector(".search-form button").disabled = true;
+  panel.root.querySelector(".path").textContent = "/" + (panel.path === "." ? "" : panel.path);
+  showFolderLocation(panel);
+  panel.root.querySelector(".up").disabled = panel.path === ".";
   panel.root.querySelector(".list-status").textContent = "";
   panel.list.replaceChildren(element("li", "하위 폴더를 검색하는 중입니다.", "empty"));
   try {
@@ -506,6 +511,7 @@ async function searchFiles(panel, query) {
     const result = await api(pathURL("/api/search",{node,share,path,query}),undefined,controller.signal,{"X-NTM-Source-Identity":identity});
     if (panel.token !== token || !active) return;
     panel.searchInfo = {...result,query}; panel.entries = result.entries; panel.identity = identity; panel.truncated = false;
+    recordLocation(panel, query);
     renderFiles(panel);
   } catch(error) {
     if (panel.token === token && active) panel.list.replaceChildren(element("li",error.name === "AbortError" ? "검색을 중단했습니다." : error.message,"error"));
@@ -561,7 +567,8 @@ async function loadShares(panel, historyLocation = null) {
       });
       return button;
     }));
-    await listFiles(panel);
+    if (historyLocation?.query != null) await searchFiles(panel, historyLocation.query);
+    else await listFiles(panel);
   } catch (error) {
     if (token === panel.token) panel.list.replaceChildren(element("li", error.message, "error"));
   }

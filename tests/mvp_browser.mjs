@@ -643,6 +643,36 @@ try {
     await until(() => evaluate("source.entries !== null && source.share.value === 'received'"));
     await evaluate("document.querySelector('#source .history-back').click()");
     await until(() => evaluate("source.entries !== null && source.share.value === 'fixtures'"));
+    await evaluate("document.querySelector('#source .search-open').click();document.querySelector('#source .search-query').value='hello';document.querySelector('#source .search-form').requestSubmit()");
+    await until(() => evaluate("source.searchInfo?.query === 'hello' && source.entries !== null"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.searchInfo === null && source.path === '.'"));
+    await evaluate("document.querySelector('#source .history-forward').click()");
+    await until(() => evaluate("source.searchInfo?.query === 'hello' && source.entries !== null && document.querySelector('#source .search-query').value === 'hello'"));
+    await evaluate("document.querySelector('#source .node').value='demo-a';document.querySelector('#source .node').dispatchEvent(new Event('change'))");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-a' && source.searchInfo === null"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.searchInfo?.query === 'hello' && document.querySelector('#source .path').textContent === '/'"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.searchInfo === null && source.share.value === 'fixtures'"));
+    await evaluate("document.querySelector('#source .search-open').click();document.querySelector('#source .search-query').value='nested';document.querySelector('#source .search-form').requestSubmit()");
+    await until(() => evaluate("source.searchInfo?.query === 'nested' && [...document.querySelectorAll('#source .row')].some(row=>row.title === 'nested')"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title === 'nested').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested' && source.searchInfo === null"));
+    await evaluate("document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.path === '.' && source.searchInfo?.query === 'nested'"));
+    await evaluate("document.querySelector('#source .history-forward').click()");
+    await until(() => evaluate("source.entries !== null && source.path === 'nested' && source.searchInfo === null"));
+    await evaluate("document.querySelector('#source .history-back').click();");
+    await until(() => evaluate("source.entries !== null && source.searchInfo?.query === 'nested'"));
+    await evaluate("document.querySelector('#source .history-back').click();");
+    await until(() => evaluate("source.entries !== null && source.path === '.' && source.searchInfo === null"));
+    await evaluate("document.querySelector('#source .node').value='demo-a';document.querySelector('#source .node').dispatchEvent(new Event('change'))");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-a'"));
+    await evaluate("window.removedHistoryNode=[...source.node.options].find(option=>option.value==='demo-b');window.removedHistoryNode.remove();document.querySelector('#source .history-back').click()");
+    if (!(await evaluate("source.node.value === 'demo-a' && source.entries !== null && document.querySelector('#notice').textContent.includes('연결할 수 없습니다')"))) throw new Error("Missing history node changed the current location.");
+    await evaluate("source.node.append(window.removedHistoryNode);document.querySelector('#source .history-back').click()");
+    await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.share.value === 'fixtures'"));
     if (!(await evaluate("target.node.value === 'demo-b' && target.path === '.'"))) throw new Error("History changed the other pane.");
     if (options.screenshot) {
       const layout = await request("Page.getLayoutMetrics");
@@ -654,7 +684,7 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesAndServers:true,mobileWidth:390,mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");
