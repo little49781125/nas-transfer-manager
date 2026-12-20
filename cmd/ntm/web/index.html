@@ -84,9 +84,9 @@
         <div class="pane-heading"><h2 id="connection-title">서버 연결</h2><button id="check-connections" class="quiet">상태 확인</button></div>
         <div class="connection-columns">
           <div><h3>내 서버</h3>
-            <label for="local-identity">연결 정보<textarea id="local-identity" rows="3" readonly spellcheck="false"></textarea></label>
             <button id="copy-identity" class="quiet" type="button">연결 정보 복사</button>
-            <p class="job-detail">SHA-256 <code id="local-fingerprint"></code></p><p id="local-shares" class="muted"></p>
+            <details id="local-identity-details"><summary>연결 정보 직접 보기</summary><label for="local-identity">연결 정보<textarea id="local-identity" rows="3" readonly spellcheck="false"></textarea></label></details>
+            <p class="job-detail">확인값 <code id="local-fingerprint"></code></p><p id="local-shares" class="muted"></p>
           </div>
           <form id="pair-form"><h3>다른 서버 추가</h3>
             <label for="peer-identity">다른 서버의 연결 정보<textarea id="peer-identity" rows="3" maxlength="16384" spellcheck="false" required></textarea></label>

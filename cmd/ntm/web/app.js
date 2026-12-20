@@ -1015,6 +1015,7 @@ byId("copy-identity").addEventListener("click", async () => {
     await navigator.clipboard.writeText(field.value);
     notice.textContent = "연결 정보를 복사했습니다.";
   } catch {
+    byId("local-identity-details").open = true;
     field.focus();
     field.select();
     notice.textContent = "선택한 연결 정보를 복사하세요.";
