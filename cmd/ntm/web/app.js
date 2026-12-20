@@ -14,6 +14,7 @@ let jobsViewToken = 0;
 let displayedJobs = [];
 let displayedJobsIdentity = "";
 let jobsSnapshot = null;
+let showAllJobs = false;
 const pendingJobActions = new Set();
 let copyPending = false;
 let folderPending = false;
@@ -99,6 +100,7 @@ function showLogin() {
   ++loginEpoch;
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
   jobsSnapshot = null;
+  showAllJobs = false; byId("jobs-more").hidden = true;
   byId("jobs-state").value = ""; byId("jobs-filter").value = ""; byId("jobs-count").textContent = "";
   byId("jobs-message").textContent = ""; updateJobControls();
   copyAbort?.abort(); clearCopyPlan(); clearCopyRecovery();
@@ -731,8 +733,16 @@ function renderJobs() {
   jobs.sort((a, b) => b.updated.localeCompare(a.updated));
   const state = byId("jobs-state").value;
   const query = byId("jobs-filter").value.trim().normalize("NFC").toLocaleLowerCase("ko-KR");
-  const visible = jobs.filter(job => (!state || (state === "active" ? ["queued","running","receiving","reconnecting"].includes(job.state) : job.state === state)) &&
+  const matching = jobs.filter(job => (!state || (state === "active" ? ["queued","running","receiving","reconnecting"].includes(job.state) : job.state === state)) &&
     (!query || job.spec.name.normalize("NFC").toLocaleLowerCase("ko-KR").includes(query)));
+  const completeCount = matching.filter(job => job.state === "complete").length;
+  let shownComplete = 0;
+  const compact = !state && !query && completeCount > 5;
+  const visible = compact && !showAllJobs ? matching.filter(job => job.state !== "complete" || ++shownComplete <= 5) : matching;
+  const more = byId("jobs-more");
+  more.hidden = !compact;
+  more.disabled = jobsPending;
+  more.textContent = showAllJobs ? "접기" : "이전 복사 더 보기 (" + (completeCount - 5) + "개)";
   displayedJobs = visible;
   byId("jobs-count").textContent = "최근 복사 " + visible.length + "개" + (visible.length !== jobs.length ? " / 전체 " + jobs.length + "개" : "");
   displayedJobsIdentity = selectedNode && results.every(result => result.status === "fulfilled") ? identities.get(selectedNode) : "";
@@ -840,6 +850,7 @@ async function refreshJobs() {
   } catch (error) {
     if (active && epoch === loginEpoch && viewToken === jobsViewToken) {
       jobsSnapshot = null; displayedJobs = []; displayedJobsIdentity = "";
+      byId("jobs-more").hidden = true;
       byId("jobs-count").textContent = "";
       byId("jobs").replaceChildren(element("li", error.message, "error"));
     }
@@ -857,6 +868,7 @@ function jobBatchIDs(action) {
 }
 function updateJobControls() {
   const enabled = active && !jobsLoading && !jobsPending && Boolean(displayedJobsIdentity) && Boolean(byId("jobs-node").value);
+  byId("jobs-more").disabled = jobsPending;
   for (const action of ["pause","resume"]) {
     const ids = jobBatchIDs(action);
     byId("jobs-" + action).disabled = !enabled || ids.length === 0;
@@ -865,6 +877,7 @@ function updateJobControls() {
 }
 byId("jobs-node").addEventListener("change", () => {
   jobsSnapshot = null; byId("jobs-count").textContent = "";
+  byId("jobs-more").hidden = true;
   ++jobsViewToken; displayedJobs = []; displayedJobsIdentity = "";
   byId("jobs").replaceChildren(); byId("jobs-message").textContent = "";
   updateJobControls(); void refreshJobs();
@@ -877,6 +890,10 @@ function filterJobs() {
 }
 byId("jobs-state").addEventListener("change", filterJobs);
 byId("jobs-filter").addEventListener("input", filterJobs);
+byId("jobs-more").addEventListener("click", () => {
+  if (!active || jobsPending) return;
+  showAllJobs = !showAllJobs; renderJobs(); updateJobControls();
+});
 
 async function commandDisplayedCopies(action) {
   if (byId("jobs-" + action).disabled || jobsPending) return;

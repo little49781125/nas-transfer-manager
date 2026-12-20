@@ -611,6 +611,26 @@ try {
     console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
+    await until(()=>evaluate("jobsSnapshot && !jobsLoading"));
+    if (!(await evaluate(`(()=>{
+      const original=jobsSnapshot, savedShow=showAllJobs;
+      const result=original.results.find(row=>row.status==='fulfilled');
+      if(!result) return false;
+      try {
+        const sample=(i,state)=>({spec:{id:i.toString(16).padStart(64,'0'),name:'sample-'+i,target_node:result.value.node,target_share:'received',target_path:'.'},state,bytes:1,source_meta:{size:1,sha256:'a'.repeat(64)},received_sha256:'a'.repeat(64),updated:new Date(1700000000000+i*1000).toISOString()});
+        const records=[...Array.from({length:9},(_,i)=>sample(i+1,'complete')),sample(10,'running'),sample(11,'paused'),sample(12,'failed')];
+        jobsSnapshot={...original,results:[{status:'fulfilled',value:{...result.value,jobs:records}}],requestedNodes:[result.value.node]};
+        showAllJobs=false;renderJobs();
+        const compact=displayedJobs.length===8 && ['running','paused','failed'].every(state=>displayedJobs.some(job=>job.state===state)) && !document.querySelector('#jobs-more').hidden;
+        document.querySelector('#jobs-more').click();
+        const expanded=displayedJobs.length===12 && document.querySelector('#jobs-more').textContent==='접기';
+        document.querySelector('#jobs-more').click();
+        document.querySelector('#jobs-state').value='complete';renderJobs();
+        const filtered=displayedJobs.length===9 && document.querySelector('#jobs-more').hidden;
+        document.querySelector('#jobs-state').value='';
+        return compact && expanded && filtered;
+      } finally {jobsSnapshot=original;showAllJobs=savedShow;document.querySelector('#jobs-state').value='';renderJobs();updateJobControls();}
+    })()`))) throw new Error("Copy history did not keep active and failed work visible or reveal completed records.");
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
     if (!(await evaluate("size(0)==='0 B' && size(1024)==='1.0 KB' && size(1024**2)==='1.0 MB' && size(1024**3)==='1.0 GB' && size(1024**4)==='1.0 TB' && size(1024**5)==='1.0 PB'"))) throw new Error("File-size units were incorrect.");
     if (!(await evaluate("/2023/.test([...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-date').textContent) && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-size').textContent==='1 B' && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-large.bin').querySelector('.file-size').textContent==='4 B' && document.querySelectorAll('#target .column-sort').length===3"))) throw new Error("File sizes, dates or column headers were missing.");
