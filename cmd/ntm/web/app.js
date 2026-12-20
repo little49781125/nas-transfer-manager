@@ -478,6 +478,7 @@ async function listFiles(panel) {
     panel.cursor = data.next_cursor || ""; panel.listingVersion = data.listing_version || ""; panel.skipped = data.skipped || 0;
     panel.truncated = data.truncated === true;
     renderFiles(panel);
+    return true;
   } catch (error) {
     if (panel.token === token) {
       panel.destinationState = "unavailable";
@@ -567,8 +568,8 @@ async function loadShares(panel, historyLocation = null) {
       });
       return button;
     }));
-    if (historyLocation?.query != null) await searchFiles(panel, historyLocation.query);
-    else await listFiles(panel);
+    if (historyLocation?.query != null) return await searchFiles(panel, historyLocation.query);
+    return await listFiles(panel);
   } catch (error) {
     if (token === panel.token) panel.list.replaceChildren(element("li", error.message, "error"));
   }
@@ -797,17 +798,17 @@ async function openWorkspace() {
 }
 
 async function openDiscoveredShare(id, token) {
-  if (!active || token !== discoveryToken) return;
+  if (!active || copyPending || token !== discoveryToken) return;
   try {
     source.node.value = localNode;
-    await loadShares(source);
-    if (!active || token !== discoveryToken || source.node.value !== localNode ||
-        !Array.from(source.share.options).some(option => option.value === id)) return;
-    source.share.value = id;
-    await listFiles(source);
-    if (active && token === discoveryToken && source.identity?.length === 64 && Array.isArray(source.entries)) {
+    const loaded = await loadShares(source, {share:id, path:".", query:null});
+    if (loaded && active && token === discoveryToken && source.node.value === localNode &&
+        source.share.value === id && source.path === "." && !source.searchInfo &&
+        source.identity?.length === 64 && Array.isArray(source.entries)) {
       byId("discovery-panel").hidden = true;
       source.root.parentElement.scrollIntoView({block:"start"});
+    } else if (!loaded && active && token === discoveryToken && source.node.value === localNode && !source.share.value) {
+      byId("discovery-message").textContent = "공유 폴더를 열 수 없습니다.";
     }
   } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
 }
@@ -821,17 +822,7 @@ function renderDiscoveryResult(result, token) {
       row.append(element("strong", share.name), status);
       if (share.state === "configured" && share.export_id) {
         const browse = element("button", "이 공유 열기", "quiet");
-        browse.addEventListener("click", async () => {
-          if (!active || token !== discoveryToken) return;
-          try {
-            source.node.value = localNode;
-            await loadShares(source);
-            if (!active || token !== discoveryToken || source.node.value !== localNode ||
-                !Array.from(source.share.options).some(option => option.value === share.export_id)) return;
-            source.share.value = share.export_id;
-            await listFiles(source);
-          } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
-        });
+        browse.addEventListener("click", () => void openDiscoveredShare(share.export_id, token));
         row.append(browse);
       }
       if (share.state === "candidate" && share.approval_token) {

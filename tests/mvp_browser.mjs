@@ -674,6 +674,19 @@ try {
     await evaluate("source.node.append(window.removedHistoryNode);document.querySelector('#source .history-back').click()");
     await until(() => evaluate("source.entries !== null && source.node.value === 'demo-b' && source.share.value === 'fixtures'"));
     if (!(await evaluate("target.node.value === 'demo-b' && target.path === '.'"))) throw new Error("History changed the other pane.");
+    await evaluate("document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult({source:'mounted',shares:[{name:'Fixtures',state:'configured',export_id:'fixtures'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
+    await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries !== null && source.node.value==='demo-a' && source.share.value==='fixtures' && source.path==='.'"));
+    await evaluate("document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult({source:'mounted',shares:[{name:'Missing',state:'configured',export_id:'missing'}]},discoveryToken);document.querySelector('#discovery-results button').click()");
+    await until(() => evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#discovery-message').textContent === '공유 폴더를 열 수 없습니다.'"));
+    await evaluate("document.querySelector('#discovery-panel').hidden=true;source.node.value='demo-b';source.node.dispatchEvent(new Event('change'))");
+    await until(() => evaluate("source.entries !== null && source.node.value==='demo-b' && source.share.value==='fixtures'"));
+    await evaluate("document.querySelector('#discovery-panel').hidden=false;window.originalFetch=window.fetch;window.fetch=async (...args)=>{if(typeof args[0]==='string' && args[0].startsWith('/api/shares?') && new URL(args[0],location.href).searchParams.get('node')==='demo-a'){window.waitingOpen=true;await new Promise(resolve=>window.releaseOpen=resolve)}return window.originalFetch(...args)};window.pendingOpen=openDiscoveredShare('fixtures',discoveryToken)");
+    await until(() => evaluate("window.waitingOpen === true"));
+    await evaluate("source.node.value='demo-b';source.node.dispatchEvent(new Event('change'))");
+    await until(() => evaluate("source.entries !== null && source.node.value==='demo-b' && source.share.value==='fixtures'"));
+    const pending = await request("Runtime.evaluate",{expression:"(async()=>{window.releaseOpen();await window.pendingOpen;window.fetch=window.originalFetch;return !document.querySelector('#discovery-panel').hidden && source.node.value==='demo-b' && source.share.value==='fixtures' && source.entries!==null})()",awaitPromise:true,returnByValue:true});
+    if (pending.exceptionDetails || !pending.result.value) throw new Error("A stale share request changed the chosen server.");
+    await evaluate("document.querySelector('#discovery-panel').hidden=true");
     if (options.screenshot) {
       const layout = await request("Page.getLayoutMetrics");
       const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
@@ -684,7 +697,7 @@ try {
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Directory download was enabled without archive support.");
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth"));
-    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,mobileWidth:390,mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,historyAcrossFoldersSharesServersAndSearch:true,configuredShareOpensDirectly:true,missingShareShowsError:true,staleShareOpenIgnored:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");
@@ -767,7 +780,9 @@ try {
     if (options.scopedDiscovery) {
       if (!(await evaluate("document.querySelectorAll('#discovery-volumes li').length === 3 && [...document.querySelectorAll('#discovery-volumes li')].every(row=>row.textContent.includes('지정 공유'))"))) throw new Error("Scoped share mapping was not shown.");
       await evaluate("[...document.querySelectorAll('#discovery-results li[data-state=configured]')].find(row=>row.querySelector('strong').textContent==='received').querySelector('button').click()");
-      await until(()=>evaluate("document.querySelector('#source .share').value==='received' && source.entries!==null && source.identity.length===64"));
+      await until(()=>evaluate("document.querySelector('#discovery-panel').hidden && document.querySelector('#source .share').value==='received' && source.entries!==null && source.identity.length===64"));
+      await evaluate("document.querySelector('#discovery').click()");
+      await until(()=>evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#discovery-results [data-state=candidate] .approve-share')"));
     }
       if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate] .approve-share').disabled"))) throw new Error("Share confirmation gate missing.");
       await evaluate("document.querySelector('#discovery-results [data-state=candidate] input[type=checkbox]').click();document.querySelector('#discovery-results [data-state=candidate] .approve-share').click()");
