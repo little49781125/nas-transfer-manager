@@ -92,7 +92,7 @@ try {
     await until(()=>evaluate("[...source.share.options].some(row=>row.value==='fixtures') && [...target.share.options].some(row=>row.value==='received')"));
     await evaluate("source.share.value='fixtures';source.share.dispatchEvent(new Event('change'));target.share.value='received';target.share.dispatchEvent(new Event('change'))");
     await until(() => evaluate("Array.from(document.querySelectorAll('#source .files button')).some(button=>button.title==="+JSON.stringify(options.helloName)+") && target.share.value==='received' && source.identity?.length===64 && target.identity?.length===64"));
-    if (!(await evaluate("document.querySelector('#source-title').textContent.includes('복사할 파일') && document.querySelector('#target-title').textContent.includes('저장할 폴더')"))) throw new Error("Expected file explorer labels.");
+    if (!(await evaluate("document.querySelector('#source-title').textContent==='왼쪽' && document.querySelector('#target-title').textContent==='오른쪽'"))) throw new Error("Expected file explorer labels.");
     await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button=>button.title==="+JSON.stringify(options.helloName)+").click()");
     await until(() => evaluate("!document.querySelector('#copy').disabled && document.querySelector('#copy').textContent.includes('여기에 복사')"));
     await evaluate("globalThis.beforeCopyJobIDs=[...document.querySelectorAll('#jobs li[data-job]')].map(row=>row.dataset.job)");
@@ -656,6 +656,10 @@ try {
       } finally {jobsSnapshot=original;showAllJobs=savedShow;document.querySelector('#jobs-state').value='';renderJobs();updateJobControls();}
     })()`))) throw new Error("Copy history did not keep active and failed work visible or reveal completed records.");
     await until(()=>evaluate("source.entries!==null && target.destinationState==='ready' && target.path==='.'"));
+    await evaluate("document.querySelector('#target .row').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true}))");
+    if (!(await evaluate("target.selected.size===target.visibleEntries.length && target.selected.size>0"))) throw new Error('Right-pane Ctrl+A failed.');
+    await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+    if (!(await evaluate("target.selected.size===0"))) throw new Error('Right-pane Escape failed.');
     await evaluate(`window.syntheticDrag=(name,destination)=>{
       const row=[...document.querySelectorAll('#source .row')].find(item=>item.title===name);
       const transfer=new DataTransfer();
@@ -737,9 +741,62 @@ try {
     await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('drag-reverse.txt') && row.textContent.includes('검증 완료'))"));
     await evaluate("source.node.value='demo-a';source.node.dispatchEvent(new Event('change'));target.node.value='demo-b';target.node.dispatchEvent(new Event('change'))");
     await until(()=>evaluate("source.node.value==='demo-a' && source.share.value==='fixtures' && source.entries!==null && target.node.value==='demo-b' && target.destinationState==='ready'"));
+    await evaluate("target.share.value='fixtures';target.share.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.share.value==='fixtures' && target.entries!==null && [...document.querySelectorAll('#target .row')].some(row=>row.title==='drag-right.txt')"));
+    await evaluate(`window.rightDrag=(name='drag-right.txt',destination=document.querySelector('#source .files'))=>{
+      const row=[...document.querySelectorAll('#target .row')].find(item=>item.title===name),transfer=new DataTransfer();
+      row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      destination.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+      row.dispatchEvent(new DragEvent('dragend',{bubbles:true,cancelable:true,dataTransfer:transfer}));
+    };rightDrag()`);
+    await until(()=>evaluate("document.querySelector('#notice').textContent.includes('복사할 수 없습니다')"));
+    await evaluate("source.share.value='received';source.share.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.share.value==='received' && source.destinationState==='ready' && source.entries!==null"));
+    await evaluate("document.querySelector('#clear-selection-target').click()");
+    await evaluate("document.querySelector('#target input[aria-label=\"drag-multi-a.txt 복사 선택\"]').click();document.querySelector('#target input[aria-label=\"drag-multi-b.txt 복사 선택\"]').click();rightDrag('drag-multi-a.txt')");
+    await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden && document.querySelectorAll('#copy-preview li').length===2"));
+    await evaluate("document.querySelector('#copy-confirm').click()");
+    await until(()=>evaluate("['drag-multi-a.txt','drag-multi-b.txt'].every(name=>[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes(name) && row.textContent.includes('검증 완료')))"));
+    await evaluate("rightDrag('right-folder.txt',[...document.querySelectorAll('#source .row')].find(row=>row.title==='archive'))");
+    await until(()=>evaluate("source.path==='archive' && [...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('right-folder.txt') && row.textContent.includes('검증 완료'))"));
+    await evaluate("document.querySelector('#source .up').click()");
+    await until(()=>evaluate("source.path==='.' && source.destinationState==='ready' && source.entries!==null"));
+    await evaluate("rightDrag('right-guard.txt')");
+    await until(()=>evaluate("!copyPending && document.querySelector('#notice').textContent.includes('right-guard.txt')"));
+    await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='drag-right.txt').scrollIntoView({block:'center'})");
+    const rightPoints=await evaluate(`(()=>{
+      source.root.addEventListener('dragover',event=>mouseDragEvents.push({type:'source-after',effect:event.dataTransfer?.dropEffect,valid:!!validDrag(dragSession),writable:writablePane(source),hit:event.target.className,x:event.clientX,y:event.clientY}));
+      const a=[...document.querySelectorAll('#target .row')].find(row=>row.title==='drag-right.txt').getBoundingClientRect();
+      const b=document.querySelector('#source .file-columns').getBoundingClientRect();
+      return {sx:a.left+a.width/2,sy:a.top+a.height/2,tx:b.left+b.width/2,ty:b.top+b.height/2};
+    })()`);
+    if (!(rightPoints.sy>0 && rightPoints.sy<900 && rightPoints.ty>0 && rightPoints.ty<900)) throw new Error('Reverse mouse drag targets were offscreen');
+    await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:rightPoints.sx,y:rightPoints.sy});
+    await request('Input.dispatchMouseEvent',{type:'mousePressed',x:rightPoints.sx,y:rightPoints.sy,button:'left',buttons:1,clickCount:1});
+    await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:rightPoints.sx-12,y:rightPoints.sy+8,button:'left',buttons:1});
+    for(let step=1;step<=12;step++) {
+      await setTimeout(25);
+      await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:rightPoints.sx+(rightPoints.tx-rightPoints.sx)*step/12,y:rightPoints.sy+(rightPoints.ty-rightPoints.sy)*step/12,button:'left',buttons:1});
+    }
+    await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:rightPoints.tx-2,y:rightPoints.ty,button:'left',buttons:1});
+    await setTimeout(100);
+    await request('Input.dispatchMouseEvent',{type:'mouseMoved',x:rightPoints.tx,y:rightPoints.ty,button:'left',buttons:1});
+    await setTimeout(100);
+    await request('Input.dispatchMouseEvent',{type:'mouseReleased',x:rightPoints.tx,y:rightPoints.ty,button:'left',buttons:0,clickCount:1});
+    try { await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('drag-right.txt') && row.textContent.includes('검증 완료'))")); }
+    catch(error) { console.error(JSON.stringify(await evaluate("({events:mouseDragEvents.slice(-20),notice:document.querySelector('#notice').textContent,left:source.destinationState,right:target.selected.size,confirmation:!document.querySelector('#copy-confirmation').hidden})"))); throw error; }
+    await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await evaluate("document.querySelector('#mobile-target').click();document.querySelector('#clear-selection-target').click();document.querySelector('#target input[aria-label=\"drag-mobile.txt 복사 선택\"]').click();document.querySelector('#mobile-source').click()");
+    if (!(await evaluate("!document.querySelector('#reverse-copy-action').hidden && !document.querySelector('#copy-to-source').disabled && document.querySelector('#mobile-target').textContent.includes('1') && document.documentElement.scrollWidth<=320"))) throw new Error('Reverse mobile copy was unavailable.');
+    await evaluate("document.querySelector('#copy-to-source').click()");
+    await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('drag-mobile.txt') && row.textContent.includes('검증 완료'))"));
+    await request("Emulation.clearDeviceMetricsOverride");
+    await evaluate("source.share.value='fixtures';source.share.dispatchEvent(new Event('change'));target.share.value='received';target.share.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.share.value==='fixtures' && source.entries!==null && target.share.value==='received' && target.destinationState==='ready'"));
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
     if (!(await evaluate("size(0)==='0 B' && size(1024)==='1.0 KB' && size(1024**2)==='1.0 MB' && size(1024**3)==='1.0 GB' && size(1024**4)==='1.0 TB' && size(1024**5)==='1.0 PB'"))) throw new Error("File-size units were incorrect.");
     await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
+    await evaluate("document.querySelector('#mobile-source').click()");
     if (!(await evaluate("(()=>{const row=[...document.querySelectorAll('#source .row')].find(item=>item.title.startsWith('long-name-'));const label=row?.querySelector('span');return !!label && label.textContent.includes(row.title) && label.scrollHeight===label.clientHeight && label.clientHeight>parseFloat(getComputedStyle(label).fontSize)*1.5 && document.documentElement.scrollWidth<=320})()"))) throw new Error("Long file name was clipped or overflowed on mobile.");
     await request("Emulation.clearDeviceMetricsOverride");
     if (!(await evaluate("/2023/.test([...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-date').textContent) && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').querySelector('.file-size').textContent==='1 B' && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-large.bin').querySelector('.file-size').textContent==='4 B' && document.querySelectorAll('#target .column-sort').length===3"))) throw new Error("File sizes, dates or column headers were missing.");
@@ -982,7 +1039,7 @@ try {
     catch(error) { console.error(await evaluate("JSON.stringify({last:lastFocusedPane,active:document.activeElement?.tagName,src:document.querySelector('#source').getBoundingClientRect().width,dst:document.querySelector('#target').getBoundingClientRect().width,tab:document.querySelector('#mobile-target').getAttribute('aria-pressed'),inner:innerWidth,media:matchMedia('(max-width:720px)').matches})")); throw error; }
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await until(()=>evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width>0"));
-    console.log(JSON.stringify({browser:"Chrome headless",mouseDragCopy:true,simulatedDragFolderAndReverseCopy:true,dragConflictPreserved:true,dragMultiSelectConfirmation:true,foreignAndStaleDragIgnored:true,mobileTabCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,autoPagedScrolling:true,mobileAutoPagedScrolling:true,bothPanesAutoPage:true,pageFailureNeedsRetry:true,scrollFocusAndSelectionPreserved:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",mouseDragBothDirections:true,simulatedDropOnFolderBothDirections:true,dragConflictPreserved:true,dragMultiSelectBothDirections:true,foreignAndStaleDragIgnored:true,mobileTabCopy:true,mobileReverseCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,autoPagedScrolling:true,mobileAutoPagedScrolling:true,bothPanesAutoPage:true,pageFailureNeedsRetry:true,scrollFocusAndSelectionPreserved:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

@@ -110,6 +110,7 @@ function showLogin() {
   copyAbort?.abort(); clearCopyPlan(); clearCopyRecovery();
   byId("file-details").textContent = "";
   byId("selection-summary").textContent = "선택 0개";
+  byId("selection-summary-target").textContent = "선택 0개";
   byId("jobs").replaceChildren();
   for (const panel of [source,target]) {
     panel.searchAbort?.abort(); panel.searchAbort = null; ++panel.token;
@@ -303,10 +304,15 @@ function updateCopy() {
     folderTarget = null;
     byId("folder-form").hidden = true;
   }
-  byId("mobile-source").textContent = source.selected.size ? "파일 · " + source.selected.size : "파일";
+  byId("mobile-source").textContent = source.selected.size ? "왼쪽 · " + source.selected.size : "왼쪽";
+  byId("mobile-target").textContent = target.selected.size ? "오른쪽 · " + target.selected.size : "오른쪽";
   const sourceReady = !source.pageLoading && /^[a-f0-9]{64}$/.test(source.identity);
   const writable = !target.pageLoading && target.destinationState === "ready" && target.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(target.identity);
   copyButton.disabled = !active || copyPending || uploadPending || Boolean(copyRecovery) || source.selected.size === 0 || !sourceReady || !writable;
+  byId("reverse-copy-action").hidden = target.selected.size === 0;
+  byId("copy-to-source").disabled = !active || copyPending || uploadPending || Boolean(copyRecovery) || target.selected.size === 0 ||
+    target.pageLoading || !/^[a-f0-9]{64}$/.test(target.identity) || !writablePane(source);
+  byId("copy-to-source").textContent = target.selected.size > 1 ? "선택한 " + target.selected.size + "개를 여기에 복사" : "여기에 복사";
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
   byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
@@ -339,6 +345,8 @@ function updateCopy() {
   byId("copy-stop").hidden = !copyPending;
   byId("select-visible").disabled = !active || copyPending || source.entries === null || source.visibleEntries.length === 0 || source.visibleEntries.length > selectionLimit;
   byId("clear-selection").disabled = copyPending || source.selected.size === 0;
+  byId("select-visible-target").disabled = !active || copyPending || uploadPending || target.entries === null || target.visibleEntries.length === 0 || target.visibleEntries.length > selectionLimit;
+  byId("clear-selection-target").disabled = copyPending || uploadPending || target.selected.size === 0;
   byId("copy-rate").disabled = !active || copyPending;
   for (const panel of [source,target]) { updatePageControls(panel); updateHistoryButtons(panel); }
 }
@@ -355,7 +363,7 @@ function clearFileSelection(panel) {
   panel.selection = null;
   panel.selected.clear(); panel.anchor = null;
   clearCopyPlan();
-  if (panel === source) byId("selection-summary").textContent = "선택 0개";
+  byId(panel === source ? "selection-summary" : "selection-summary-target").textContent = "선택 0개";
   if (panel === source) byId("file-details").textContent = "";
   updateCopy();
 }
@@ -376,16 +384,16 @@ function updateSelection(panel) {
     if (checkbox) checkbox.checked = selected;
   }
   clearCopyPlan();
+  byId(panel === source ? "selection-summary" : "selection-summary-target").textContent = "선택 " + chosen.length + "개";
   if (panel === source) {
     const folders = chosen.filter(item=>item.selection.directory).length;
-    byId("selection-summary").textContent = "선택 " + chosen.length + "개";
     byId("file-details").textContent = chosen.length > 1 ? "파일 " + (chosen.length-folders) + "개 · 폴더 " + folders + "개 선택" : chosen.length ? chosen[0].detail : "";
   }
   updateCopy();
 }
 
 function selectEntry(panel, item, mode) {
-  if (!active || copyPending) return;
+  if (!active || copyPending || panel === target && uploadPending) return;
   let chosen = new Map(panel.selected);
   if (mode === "single") chosen = new Map([[item.selection.path,item]]);
   else if (mode === "range" && panel.anchor !== null) {
@@ -455,7 +463,7 @@ function renderFiles(panel, preserveSelection = false) {
       const item = {selection:{node:panel.node.value,share:panel.share.value,path:relative,...(entry.dir ? {directory:true} : {})},
         detail:label + " · " + (entry.dir ? "폴더" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label};
       panel.visibleEntries.push(item);
-      if (panel === source) {
+      {
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox"; checkbox.className = "select-file";
         checkbox.setAttribute("aria-label",label + " 복사 선택");
@@ -467,27 +475,27 @@ function renderFiles(panel, preserveSelection = false) {
       }
       const button = document.createElement("button");
       button.className = "row";
-      if (panel === source) {
+      {
         button.draggable = true;
         button.addEventListener("dragstart", event => {
           if (!active || copyPending || uploadPending || !event.dataTransfer) { event.preventDefault(); return; }
           if (!panel.selected.has(relative)) selectEntry(panel,item,"single");
           if (!panel.selected.has(relative)) { event.preventDefault(); return; }
           const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2,"0")).join("");
-          dragSession = {token,epoch:loginEpoch,sourceToken:source.token,identity:source.identity,
-            selection:source.selected,paths:JSON.stringify([...source.selected.keys()])};
+          dragSession = {token,epoch:loginEpoch,from:panel,sourceToken:panel.token,identity:panel.identity,
+            selection:panel.selected,paths:JSON.stringify([...panel.selected.keys()]),
+            items:[...panel.selected.values()].map(value=>({...value.selection}))};
           event.dataTransfer.effectAllowed = "copy";
           event.dataTransfer.setData("application/x-ntm-selection",token);
         });
-        button.addEventListener("dragend", () => { dragSession = null; target.root.classList.remove("drop-ready"); });
+        button.addEventListener("dragend", () => { dragSession = null; source.root.classList.remove("drop-ready"); target.root.classList.remove("drop-ready"); });
       }
       button.title = label;
       button.append(element("span", (entry.dir ? "📁 " : "📄 ") + label));
       button.append(element("span", date && !Number.isNaN(date.valueOf()) ? date.toLocaleDateString("ko-KR") : "—", "file-date"));
       button.append(element("span", entry.dir ? "폴더" : size(entry.size), "size file-size"));
-      button.disabled = !entry.dir && panel !== source;
       button.addEventListener("click", event => {
-        if (panel === source && (event.ctrlKey || event.metaKey || event.shiftKey)) {
+        if (event.ctrlKey || event.metaKey || event.shiftKey) {
           selectEntry(panel,item,event.shiftKey ? "range" : "toggle");
         } else if (entry.dir) {
           navigateFolder(panel,relative);
@@ -506,43 +514,49 @@ function renderFiles(panel, preserveSelection = false) {
 
 function validDrag(session) {
   return active && session && session.epoch === loginEpoch && !copyPending && !uploadPending && !copyRecovery &&
-    source.token === session.sourceToken && source.identity === session.identity &&
-    source.selected === session.selection && JSON.stringify([...source.selected.keys()]) === session.paths;
+    !session.from.pageLoading && /^[a-f0-9]{64}$/.test(session.identity) &&
+    session.from.token === session.sourceToken && session.from.identity === session.identity &&
+    session.items.every(item => item.node === session.from.node.value && item.share === session.from.share.value) &&
+    session.from.selected === session.selection && JSON.stringify([...session.from.selected.keys()]) === session.paths;
 }
 
-target.root.addEventListener("dragover", event => {
-  event.preventDefault();
-  const allowed = validDrag(dragSession) && target.destinationState === "ready" &&
-    target.share.selectedOptions[0]?.dataset.writable === "true" && !target.pageLoading && event.dataTransfer &&
-    [...event.dataTransfer.types].includes("application/x-ntm-selection");
-  target.root.classList.toggle("drop-ready",Boolean(allowed));
-  if (event.dataTransfer) event.dataTransfer.dropEffect = allowed ? "copy" : "none";
-});
-target.root.addEventListener("dragleave", event => {
-  if (!event.relatedTarget || !target.root.contains(event.relatedTarget)) target.root.classList.remove("drop-ready");
-});
-target.root.addEventListener("drop", async event => {
-  event.preventDefault();
-  target.root.classList.remove("drop-ready");
-  const session = dragSession;
-  dragSession = null;
-  if (!validDrag(session) || event.dataTransfer?.getData("application/x-ntm-selection") !== session.token) return;
-  const row = event.target.closest("li[data-path]");
-  if (row && target.list.contains(row)) {
-    const folder = target.visibleEntries.find(item => item.selection.path === row.dataset.path);
-    if (!folder?.selection.directory) return;
-    const node = target.node.value, share = target.share.value, path = folder.selection.path;
-    rememberListPosition(target);
-    target.path = path; target.filter.value = "";
-    const request = listFiles(target), token = target.token;
-    const loaded = await request;
-    if (!loaded || target.token !== token || target.node.value !== node || target.share.value !== share || target.path !== path) return;
-  }
-  if (validDrag(session)) {
-    if (!copyButton.disabled) copyButton.click();
-    else notice.textContent = "이 폴더에는 복사할 수 없습니다.";
-  }
-});
+function writablePane(panel) {
+  return !panel.pageLoading && panel.destinationState === "ready" &&
+    panel.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(panel.identity);
+}
+
+for (const destination of [source,target]) {
+  destination.root.addEventListener("dragover", event => {
+    event.preventDefault();
+    const allowed = validDrag(dragSession) && dragSession.from !== destination && writablePane(destination) &&
+      event.dataTransfer && [...event.dataTransfer.types].includes("application/x-ntm-selection");
+    destination.root.classList.toggle("drop-ready",Boolean(allowed));
+    if (event.dataTransfer) event.dataTransfer.dropEffect = allowed ? "copy" : "none";
+  });
+  destination.root.addEventListener("dragleave", event => {
+    if (!event.relatedTarget || !destination.root.contains(event.relatedTarget)) destination.root.classList.remove("drop-ready");
+  });
+  destination.root.addEventListener("drop", async event => {
+    event.preventDefault();
+    destination.root.classList.remove("drop-ready");
+    const session = dragSession;
+    dragSession = null;
+    if (!validDrag(session) || session.from === destination || event.dataTransfer?.getData("application/x-ntm-selection") !== session.token) return;
+    if (!writablePane(destination)) { notice.textContent = "이 폴더에는 복사할 수 없습니다."; return; }
+    const row = event.target.closest("li[data-path]");
+    if (row && destination.list.contains(row)) {
+      const folder = destination.visibleEntries.find(item => item.selection.path === row.dataset.path);
+      if (!folder?.selection.directory) return;
+      const node = destination.node.value, share = destination.share.value, path = folder.selection.path;
+      rememberListPosition(destination);
+      destination.path = path; destination.filter.value = "";
+      const request = listFiles(destination), token = destination.token;
+      const loaded = await request;
+      if (!loaded || destination.token !== token || destination.node.value !== node || destination.share.value !== share || destination.path !== path) return;
+    }
+    if (validDrag(session) && writablePane(destination)) void prepareCopy(copyPlanFor(session.items,session.from,destination));
+  });
+}
 
 function resetPages(panel) {
   panel.cursor = ""; panel.listingVersion = ""; panel.pageLoading = false; panel.pageError = ""; panel.skipped = 0; panel.destinationState = "unverified";
@@ -1347,13 +1361,14 @@ for (const panel of [source, target]) {
   }, {passive:true});
   panel.list.addEventListener("keydown", event => {
     if (!active || copyPending || event.altKey || event.shiftKey) return;
-    if (panel === source && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a") {
       event.preventDefault();
-      if (!byId("select-visible").disabled) byId("select-visible").click();
-      else if (source.visibleEntries.length > selectionLimit) notice.textContent = "한 번에 100개까지 선택할 수 있습니다.";
-    } else if (panel === source && !event.ctrlKey && !event.metaKey && event.key === "Escape" && source.selected.size) {
+      const select = byId(panel === source ? "select-visible" : "select-visible-target");
+      if (!select.disabled) select.click();
+      else if (panel.visibleEntries.length > selectionLimit) notice.textContent = "한 번에 100개까지 선택할 수 있습니다.";
+    } else if (!event.ctrlKey && !event.metaKey && event.key === "Escape" && panel.selected.size) {
       event.preventDefault();
-      byId("clear-selection").click();
+      byId(panel === source ? "clear-selection" : "clear-selection-target").click();
     } else if (!event.ctrlKey && !event.metaKey && ["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
       const rows = [...panel.list.querySelectorAll("li[data-path] .row:not(:disabled)")];
       const row = event.target.closest("li[data-path]")?.querySelector(".row");
@@ -1363,12 +1378,10 @@ for (const panel of [source, target]) {
         Math.max(0, Math.min(rows.length - 1, index + (event.key === "ArrowUp" ? -1 : 1)));
       event.preventDefault();
       rows[next].focus();
-      if (panel === source) {
-        const path = rows[next].closest("li").dataset.path;
-        const item = panel.visibleEntries.find(entry => entry.selection.path === path);
-        if (item) selectEntry(panel, item, "single");
-      }
-    } else if (panel === source && !event.ctrlKey && !event.metaKey && event.key === " " && event.target.classList.contains("row")) {
+      const path = rows[next].closest("li").dataset.path;
+      const item = panel.visibleEntries.find(entry => entry.selection.path === path);
+      if (item) selectEntry(panel, item, "single");
+    } else if (!event.ctrlKey && !event.metaKey && event.key === " " && event.target.classList.contains("row")) {
       const path = event.target.closest("li[data-path]")?.dataset.path;
       const item = panel.visibleEntries.find(entry => entry.selection.path === path);
       if (item) { event.preventDefault(); selectEntry(panel, item, "toggle"); }
@@ -1457,9 +1470,10 @@ byId("password-change").addEventListener("submit", async event => {
   }
 });
 function copyViewUnchanged(plan) {
-  return active && plan.epoch === loginEpoch && source.token === plan.sourceToken && target.token === plan.targetToken &&
-    target.node.value === plan.node && target.share.value === plan.share && target.path === plan.path &&
-    source.identity === plan.sourceIdentity && target.identity === plan.identity && Number(byId("copy-rate").value) === plan.rate;
+  const from = plan.from, to = plan.to;
+  return active && plan.epoch === loginEpoch && from.token === plan.sourceToken && to.token === plan.targetToken &&
+    to.node.value === plan.node && to.share.value === plan.share && to.path === plan.path &&
+    from.identity === plan.sourceIdentity && to.identity === plan.identity && Number(byId("copy-rate").value) === plan.rate;
 }
 
 function clearCopyRecovery() {
@@ -1547,16 +1561,20 @@ async function submitCopyPlan(plan) {
       error.message + " 현재 항목의 등록 여부를 작업 기록에서 확인하세요. 이후 항목은 등록하지 않았고, 이미 등록된 작업은 계속합니다.";
   } finally {
     copyPending = false; copyAbort = null;
-    if (plan.epoch === loginEpoch && (plan.items.length > 1 || registered !== plan.items.length)) { clearFileSelection(source); updateSelection(source); }
+    if (plan.epoch === loginEpoch && (plan.items.length > 1 || registered !== plan.items.length)) { clearFileSelection(plan.from); updateSelection(plan.from); }
     updateCopy();
     if (active) await refreshJobs();
   }
 }
 
-copyButton.addEventListener("click", async () => {
-  if (copyButton.disabled) return;
-  const plan = {items:[...source.selected.values()].map(item=>({...item.selection})),node:target.node.value,share:target.share.value,
-    path:target.path,sourceToken:source.token,targetToken:target.token,epoch:loginEpoch,rate:Number(byId("copy-rate").value),sourceIdentity:source.identity,identity:target.identity};
+function copyPlanFor(items, from, to) {
+  return {items,node:to.node.value,share:to.share.value,path:to.path,from,to,
+    sourceToken:from.token,targetToken:to.token,epoch:loginEpoch,rate:Number(byId("copy-rate").value),sourceIdentity:from.identity,identity:to.identity};
+}
+
+async function prepareCopy(plan) {
+  if (!copyViewUnchanged(plan) || copyPending || uploadPending || copyRecovery || plan.from.pageLoading ||
+      !/^[a-f0-9]{64}$/.test(plan.sourceIdentity) || !writablePane(plan.to) || !plan.items.length) return;
   const names = plan.items.map(item=>item.path.split("/").at(-1));
   if (new Set(names).size !== names.length) { notice.textContent = "선택한 항목에 같은 저장 이름이 있습니다. 항목을 나누거나 다른 대상 폴더를 사용하세요."; return; }
   copyPending = true; copyAbort = new AbortController(); updateCopy();
@@ -1572,6 +1590,12 @@ copyButton.addEventListener("click", async () => {
   byId("copy-preview").replaceChildren(...plan.items.map(item=>element("li",(item.directory ? "폴더 · " : "파일 · ")+item.path)));
   byId("copy-confirmation").hidden = false;
   byId("copy-confirm").focus();
+}
+copyButton.addEventListener("click", () => {
+  if (!copyButton.disabled) void prepareCopy(copyPlanFor([...source.selected.values()].map(item=>({...item.selection})),source,target));
+});
+byId("copy-to-source").addEventListener("click", () => {
+  if (!byId("copy-to-source").disabled) void prepareCopy(copyPlanFor([...target.selected.values()].map(item=>({...item.selection})),target,source));
 });
 byId("copy-cancel").addEventListener("click",clearCopyPlan);
 byId("copy-rate").addEventListener("change",clearCopyPlan);
@@ -1583,6 +1607,12 @@ byId("select-visible").addEventListener("click",()=>{
   source.anchor = null; updateSelection(source);
 });
 byId("clear-selection").addEventListener("click",()=>{ if (!copyPending) { clearFileSelection(source); updateSelection(source); } });
+byId("select-visible-target").addEventListener("click",()=>{
+  if (byId("select-visible-target").disabled) return;
+  target.selected = new Map(target.visibleEntries.map(item=>[item.selection.path,item]));
+  target.anchor = null; updateSelection(target);
+});
+byId("clear-selection-target").addEventListener("click",()=>{ if (!copyPending && !uploadPending) { clearFileSelection(target); updateSelection(target); } });
 byId("download").addEventListener("click", () => {
   if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
   const link = document.createElement("a");

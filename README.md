@@ -51,11 +51,10 @@ sh scripts/run-local.sh
 
 The launcher prepares two disposable nodes, certificates and example files. Open the HTTPS address printed in the terminal and use the generated **demo** password. The local demo uses a self-signed certificate; verify that you are opening the printed loopback address. Never reuse your DSM password for the demo.
 
-1. Log in. The left pane is the source; the right pane is the destination.
-2. Click a folder to open it. Select a file using its row or checkbox.
-3. Choose the other NAS and destination folder on the right.
-4. Click **여기에 복사** (“Copy here”) or drag selected files and folders to the right pane. Watch progress below the browser panes.
-5. Pause, resume and open the completed job's verification details to inspect both checksums.
+1. Log in and choose a server and folder in each pane.
+2. Click a folder to open it. Select files or folders in either pane.
+3. Click **여기에 복사** (“Copy here”) in the other pane or drag the selection there. Watch progress below the browser panes.
+4. Pause, resume and open the completed job's verification details to inspect both checksums.
 
 Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docker and the extra considerations for actual NAS folders.
 

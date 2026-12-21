@@ -81,7 +81,7 @@ button:disabled { opacity: .55; cursor: default; }
 ul { margin: 0; padding: 0; list-style: none; }
 .files { min-height: 280px; max-height: 440px; overflow: auto; padding: 4px 8px; }
 .file-columns { display: flex; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--line); }
-#source .file-columns::before { content: ""; flex: 0 0 44px; }
+.file-columns::before { content: ""; flex: 0 0 44px; }
 .file-column-grid, .row { display: grid; grid-template-columns: minmax(0, 1fr) 110px 65px; gap: 8px; align-items: center; }
 .file-column-grid { flex: 1; min-width: 0; padding: 0 13px; }
 .column-sort { min-width: 0; padding: 7px 0; border: 0; background: transparent; color: var(--muted); text-align: left; font-size: .8rem; }

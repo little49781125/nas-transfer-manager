@@ -46,6 +46,10 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
             for name in ("drag-root.txt", "drag-folder.txt", "drag-existing.txt", "drag-mouse.txt"):
                 (root / "demo-a" / "fixtures" / name).write_bytes(("synthetic source " + name).encode())
             (root / "demo-b" / "fixtures" / "drag-reverse.txt").write_bytes(b"synthetic reverse drag")
+            (root / "demo-b" / "fixtures" / "drag-right.txt").write_bytes(b"synthetic right to left drag")
+            for name in ("drag-multi-a.txt", "drag-multi-b.txt", "right-guard.txt", "drag-mobile.txt", "right-folder.txt"):
+                (root / "demo-b" / "fixtures" / name).write_bytes(("synthetic reverse " + name).encode())
+            (root / "demo-a" / "received" / "right-guard.txt").write_bytes(b"preserve reverse destination")
             tree = root / "demo-a" / "fixtures" / "drag-tree"
             tree.mkdir()
             (tree / "child.txt").write_bytes(b"synthetic folder copy")
@@ -116,6 +120,11 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 assert hash_file(root / "demo-a" / "fixtures" / "drag-folder.txt") == hash_file(root / "demo-b" / "received" / "archive" / "drag-folder.txt")
                 assert hash_file(root / "demo-a" / "fixtures" / "drag-mouse.txt") == hash_file(root / "demo-b" / "received" / "drag-mouse.txt")
                 assert hash_file(root / "demo-b" / "fixtures" / "drag-reverse.txt") == hash_file(root / "demo-a" / "received" / "drag-reverse.txt")
+                assert hash_file(root / "demo-b" / "fixtures" / "drag-right.txt") == hash_file(root / "demo-a" / "received" / "drag-right.txt")
+                for name in ("drag-multi-a.txt", "drag-multi-b.txt", "drag-mobile.txt"):
+                    assert hash_file(root / "demo-b" / "fixtures" / name) == hash_file(root / "demo-a" / "received" / name)
+                assert hash_file(root / "demo-b" / "fixtures" / "right-folder.txt") == hash_file(root / "demo-a" / "received" / "archive" / "right-folder.txt")
+                assert (root / "demo-a" / "received" / "right-guard.txt").read_bytes() == b"preserve reverse destination"
                 assert hash_file(root / "demo-a" / "fixtures" / "drag-tree" / "child.txt") == hash_file(root / "demo-b" / "received" / "drag-tree" / "child.txt")
                 assert (root / "demo-b" / "received" / "drag-existing.txt").read_bytes() == b"preserve existing file"
             assert [hash_file(source) for source in sources]==hashes
