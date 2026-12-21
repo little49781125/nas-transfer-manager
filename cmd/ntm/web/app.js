@@ -29,6 +29,7 @@ let discoveryEnabled = false;
 let discoveryPending = false;
 let uploadPending = false;
 let uploadAbort = null;
+let uploadPane = null;
 let passwordPending = false;
 let copyPlan = null;
 let copyRecovery = null;
@@ -125,9 +126,11 @@ function showLogin() {
   }
   uploadAbort?.abort();
   byId("upload-file").value = "";
+  byId("upload-pane").value = "target";
   byId("upload-name").value = "";
   byId("upload-rename").checked = false;
   byId("upload-name-label").hidden = true;
+  byId("upload-status").textContent = "";
   byId("pc-upload").open = false;
   folderTarget = null;
   byId("folder-form").hidden = true;
@@ -175,9 +178,11 @@ function shareLabel(share) {
 }
 
 function updateHistoryButtons(panel) {
-  panel.root.querySelector(".history-back").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex <= 0;
-  panel.root.querySelector(".history-forward").disabled = !active || copyPending || panel === target && uploadPending || panel.historyIndex < 0 || panel.historyIndex >= panel.history.length - 1;
+  panel.root.querySelector(".history-back").disabled = !active || paneLocked(panel) || panel.historyIndex <= 0;
+  panel.root.querySelector(".history-forward").disabled = !active || paneLocked(panel) || panel.historyIndex < 0 || panel.historyIndex >= panel.history.length - 1;
 }
+
+function paneLocked(panel) { return copyPending || uploadPending && uploadPane === panel; }
 
 function rememberListPosition(panel) {
   const location = panel.history[panel.historyIndex];
@@ -231,7 +236,7 @@ function recordLocation(panel, query = null) {
 }
 
 async function travelHistory(panel, delta) {
-  if (!active || copyPending || panel === target && uploadPending) return;
+  if (!active || paneLocked(panel)) return;
   const index = panel.historyIndex + delta;
   const location = panel.history[index];
   if (!location) return;
@@ -263,7 +268,7 @@ async function travelHistory(panel, delta) {
 }
 
 function navigateFolder(panel, path) {
-  if (!active || copyPending || panel === target && uploadPending) return;
+  if (!active || paneLocked(panel)) return;
   rememberListPosition(panel);
   panel.path = path;
   panel.filter.value = "";
@@ -336,17 +341,21 @@ function updateCopy() {
       (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
   byId("new-folder").disabled = !active || folderPending || copyPending || !writable;
   byId("folder-form").querySelector("button").disabled = !active || folderPending || !writable;
-  source.root.inert = copyPending;
-  target.root.inert = uploadPending || copyPending;
-  byId("upload-start").disabled = !active || uploadPending || copyPending || !writable || !byId("upload-file").files.length;
+  source.root.inert = paneLocked(source);
+  target.root.inert = paneLocked(target);
+  const chosenUploadPane = byId("upload-pane").value === "source" ? source : target;
+  byId("upload-location").textContent = chosenUploadPane.share.value ?
+    nodeLabel(chosenUploadPane.node.value) + " › " + chosenUploadPane.share.selectedOptions[0].textContent +
+      (chosenUploadPane.path === "." ? "" : " › " + chosenUploadPane.path.split("/").join(" › ")) : "";
+  byId("upload-start").disabled = !active || uploadPending || copyPending || !writablePane(chosenUploadPane) || !byId("upload-file").files.length;
   byId("upload-stop").disabled = !uploadPending;
-  byId("upload-form").querySelectorAll("input").forEach(input => { input.disabled = uploadPending || !active; });
+  byId("upload-form").querySelectorAll("input, select").forEach(input => { input.disabled = uploadPending || !active; });
   byId("refresh").disabled = copyPending;
   byId("copy-stop").hidden = !copyPending;
-  byId("select-visible").disabled = !active || copyPending || source.entries === null || source.visibleEntries.length === 0 || source.visibleEntries.length > selectionLimit;
-  byId("clear-selection").disabled = copyPending || source.selected.size === 0;
-  byId("select-visible-target").disabled = !active || copyPending || uploadPending || target.entries === null || target.visibleEntries.length === 0 || target.visibleEntries.length > selectionLimit;
-  byId("clear-selection-target").disabled = copyPending || uploadPending || target.selected.size === 0;
+  byId("select-visible").disabled = !active || paneLocked(source) || source.entries === null || source.visibleEntries.length === 0 || source.visibleEntries.length > selectionLimit;
+  byId("clear-selection").disabled = paneLocked(source) || source.selected.size === 0;
+  byId("select-visible-target").disabled = !active || paneLocked(target) || target.entries === null || target.visibleEntries.length === 0 || target.visibleEntries.length > selectionLimit;
+  byId("clear-selection-target").disabled = paneLocked(target) || target.selected.size === 0;
   byId("copy-rate").disabled = !active || copyPending;
   for (const panel of [source,target]) { updatePageControls(panel); updateHistoryButtons(panel); }
 }
@@ -393,7 +402,7 @@ function updateSelection(panel) {
 }
 
 function selectEntry(panel, item, mode) {
-  if (!active || copyPending || panel === target && uploadPending) return;
+  if (!active || paneLocked(panel)) return;
   let chosen = new Map(panel.selected);
   if (mode === "single") chosen = new Map([[item.selection.path,item]]);
   else if (mode === "range" && panel.anchor !== null) {
@@ -765,7 +774,7 @@ async function loadShares(panel, historyLocation = null) {
       const button = element("button","📁 " + shareLabel(share),"quiet");
       button.type = "button"; button.dataset.share = share.id;
       button.addEventListener("click",()=>{
-        if (!active || copyPending || panel === target && uploadPending) return;
+        if (!active || paneLocked(panel)) return;
         panel.share.value = share.id; navigateFolder(panel,".");
       });
       return button;
@@ -1606,13 +1615,13 @@ byId("select-visible").addEventListener("click",()=>{
   source.selected = new Map(source.visibleEntries.map(item=>[item.selection.path,item]));
   source.anchor = null; updateSelection(source);
 });
-byId("clear-selection").addEventListener("click",()=>{ if (!copyPending) { clearFileSelection(source); updateSelection(source); } });
+byId("clear-selection").addEventListener("click",()=>{ if (!paneLocked(source)) { clearFileSelection(source); updateSelection(source); } });
 byId("select-visible-target").addEventListener("click",()=>{
   if (byId("select-visible-target").disabled) return;
   target.selected = new Map(target.visibleEntries.map(item=>[item.selection.path,item]));
   target.anchor = null; updateSelection(target);
 });
-byId("clear-selection-target").addEventListener("click",()=>{ if (!copyPending && !uploadPending) { clearFileSelection(target); updateSelection(target); } });
+byId("clear-selection-target").addEventListener("click",()=>{ if (!paneLocked(target)) { clearFileSelection(target); updateSelection(target); } });
 byId("download").addEventListener("click", () => {
   if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
   const link = document.createElement("a");
@@ -1624,7 +1633,7 @@ byId("download").addEventListener("click", () => {
   notice.textContent = "PC에 저장을 시작했습니다. 브라우저의 다운로드 목록에서 확인할 수 있습니다.";
 });
 
-function hashUploadFile(file, signal) {
+function hashUploadFile(file, signal, epoch) {
   return new Promise((resolve, reject) => {
     const worker = new Worker("/upload-hash-worker.js", {type:"module"});
     const abort = () => { cleanup(); reject(new DOMException("Upload stopped", "AbortError")); };
@@ -1635,7 +1644,7 @@ function hashUploadFile(file, signal) {
     worker.onmessage = ({data}) => {
       if (data.error) { cleanup(); reject(new Error(data.error)); }
       else if (data.sha256) { cleanup(); resolve(data.sha256); }
-      else byId("upload-status").textContent = "보낼 파일을 확인하는 중 · " + Math.floor(data.bytes / Math.max(1,file.size) * 100) + "%";
+      else if (active && epoch === loginEpoch) byId("upload-status").textContent = "보낼 파일을 확인하는 중 · " + Math.floor(data.bytes / Math.max(1,file.size) * 100) + "%";
     };
     worker.postMessage(file);
   });
@@ -1654,6 +1663,7 @@ byId("upload-file").addEventListener("change", () => {
   byId("upload-name-label").hidden = true;
   updateCopy();
 });
+byId("upload-pane").addEventListener("change",updateCopy);
 byId("upload-rename").addEventListener("change",()=>{
   byId("upload-name-label").hidden = !byId("upload-rename").checked;
   if (byId("upload-rename").checked) byId("upload-name").focus();
@@ -1665,10 +1675,12 @@ byId("upload-form").addEventListener("submit", async event => {
   if (!active || uploadPending || byId("upload-start").disabled) return;
   const file = byId("upload-file").files[0];
   if (!file || !Number.isSafeInteger(file.size) || file.size > 64 * 1024 ** 3) { byId("upload-status").textContent = "파일 크기는 최대 64 GB입니다."; return; }
-  const destination = {node:target.node.value,share:target.share.value,path:target.path,
-    name:byId("upload-rename").checked ? byId("upload-name").value : file.name,receiverIdentity:target.identity};
+  const chosenPane = byId("upload-pane").value === "source" ? source : target;
+  const destination = {node:chosenPane.node.value,share:chosenPane.share.value,path:chosenPane.path,
+    name:byId("upload-rename").checked ? byId("upload-name").value : file.name,receiverIdentity:chosenPane.identity};
   if (!destination.name.trim()) { byId("upload-status").textContent = "다른 이름으로 저장하려면 새 파일 이름을 입력하세요."; return; }
-  uploadPending = true;
+  uploadPane = chosenPane; uploadPending = true;
+  const epoch = loginEpoch;
   const controller = uploadAbort = new AbortController();
   let current = null;
   let complete = false;
@@ -1677,7 +1689,7 @@ byId("upload-form").addEventListener("submit", async event => {
     const targetIdentity = await api(pathURL("/api/uploads/target", {node:destination.node}), undefined, controller.signal);
     if (targetIdentity.node !== destination.node || targetIdentity.receiver_identity !== destination.receiverIdentity) throw new Error("대상 서버의 등록 정보가 바뀌었습니다. 파일 목록을 새로고침하세요.");
     byId("upload-status").textContent = "보낼 파일을 확인하고 있습니다. 저장할 NAS: " + nodeLabel(destination.node);
-    const digest = await hashUploadFile(file, controller.signal);
+    const digest = await hashUploadFile(file, controller.signal, epoch);
     if (controller.signal.aborted) throw new DOMException("Upload stopped", "AbortError");
     byId("upload-status").textContent = "이전에 보낸 부분이 있는지 확인하고 있습니다.";
     current = await api("/api/uploads/begin", {target_node:destination.node,target_share:destination.share,target_path:destination.path,
@@ -1702,14 +1714,16 @@ byId("upload-form").addEventListener("submit", async event => {
     validateUploadReply(result,destination,file,digest);
     if (result.state !== "complete" || result.bytes !== file.size || result.received_sha256 !== digest) throw new Error("파일 확정 결과를 작업 목록에서 확인하세요.");
     complete = true;
-    if (active) { byId("upload-status").textContent = "파일 저장 완료 · 파일 내용과 수정한 날짜를 확인했습니다."; await listFiles(target); }
+    if (active && epoch === loginEpoch) { byId("upload-status").textContent = "파일 저장 완료 · 파일 내용과 수정한 날짜를 확인했습니다."; await listFiles(chosenPane); }
   } catch(error) {
-    if (active) byId("upload-status").textContent = error.name === "AbortError" ? "요청을 중단했습니다. 작업 목록과 수신 위치를 확인하세요." : error.message;
+    if (active && epoch === loginEpoch) byId("upload-status").textContent = error.name === "AbortError" ? "요청을 중단했습니다. 작업 목록과 수신 위치를 확인하세요." : error.message;
   } finally {
-    if (!complete && current && active) { try { await api(pathURL("/api/jobs/action",{node:destination.node}),{id:current.spec.id,action:"pause"},undefined,{"X-NTM-Target-Identity":destination.receiverIdentity}); } catch {} }
-    uploadPending = false; uploadAbort = null;
-    updateCopy();
-    if (active) await refreshJobs();
+    if (!complete && current && active && epoch === loginEpoch) { try { await api(pathURL("/api/jobs/action",{node:destination.node}),{id:current.spec.id,action:"pause"},undefined,{"X-NTM-Target-Identity":destination.receiverIdentity}); } catch {} }
+    if (uploadAbort === controller) {
+      uploadPending = false; uploadAbort = null; uploadPane = null;
+      updateCopy();
+      if (active && epoch === loginEpoch) await refreshJobs();
+    }
   }
 });
 byId("logout").addEventListener("click", async () => {

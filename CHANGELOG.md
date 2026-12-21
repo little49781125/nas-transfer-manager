@@ -9,6 +9,7 @@
 - On narrow screens, switch between file and destination panes while keeping the selected files.
 - Show file sizes and modification dates in sortable browser columns.
 - Select and copy files or folders in either direction, including dragging to a destination folder, using the existing copy protections.
+- Choose either open pane as the destination for a PC upload.
 - Load the next page when scrolling through a large folder, preserving selection and position.
 - Keep the server list compact while retaining per-server connection details and removal confirmation.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.

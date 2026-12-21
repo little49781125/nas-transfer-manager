@@ -581,6 +581,10 @@ try {
     await request("DOM.setFileInputFiles",{nodeId:input.nodeId,files:[options.uploadFile]});
     if (!(await evaluate("document.querySelector('#upload-file').files[0].lastModified === " + options.uploadModifiedMs))) throw new Error("Browser source modification time was not the expected value.");
     await until(() => evaluate("!document.querySelector('#upload-start').disabled && document.querySelector('#upload-name').value === " + JSON.stringify(options.uploadName)));
+    await evaluate("document.querySelector('#upload-pane').value='source';document.querySelector('#upload-pane').dispatchEvent(new Event('change'))");
+    if (!(await evaluate("source.destinationState==='read_only' && document.querySelector('#upload-start').disabled"))) throw new Error('Read-only left upload was enabled.');
+    await evaluate("document.querySelector('#upload-pane').value='target';document.querySelector('#upload-pane').dispatchEvent(new Event('change'))");
+    if (!(await evaluate("!document.querySelector('#upload-start').disabled"))) throw new Error('Writable right upload was not restored.');
     if (!(await evaluate("document.querySelector('#upload-name-label').hidden && !document.querySelector('#upload-rename').checked && !document.querySelector('#upload-name').required"))) throw new Error("Upload unexpectedly required entering a filename.");
     await evaluate("document.querySelector('#upload-rename').click()");
     if (!(await evaluate("!document.querySelector('#upload-name-label').hidden"))) throw new Error("Optional rename was unavailable.");
@@ -599,6 +603,15 @@ try {
     await evaluate("document.querySelector('#upload-form').requestSubmit()");
     await until(() => evaluate("document.querySelector('#upload-status').textContent.startsWith('파일 저장 완료') && Array.from(document.querySelectorAll('#target .row')).some(button => button.title === " + JSON.stringify(options.uploadName) + ")"));
     await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes(" + JSON.stringify(options.uploadName) + ") && row.textContent.includes('검증 완료') && row.textContent.includes('PC 수정 시각 보존') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
+    await evaluate("source.share.value='received';source.share.dispatchEvent(new Event('change'));document.querySelector('#upload-pane').value='source';document.querySelector('#upload-pane').dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("source.share.value==='received' && source.entries!==null && source.destinationState==='ready' && !document.querySelector('#upload-start').disabled"));
+    if (!(await evaluate("document.querySelector('#upload-location').textContent.includes('받은 파일') && document.querySelector('#upload-location').textContent.includes('NAS A')"))) throw new Error('Selected upload destination was not visible.');
+    await evaluate("document.querySelector('#upload-form').requestSubmit()");
+    if (!(await evaluate("source.root.inert && !target.root.inert && document.querySelector('#upload-pane').disabled"))) throw new Error('Left upload did not hold its destination stable.');
+    await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive').click()");
+    await until(()=>evaluate("target.path==='archive' && target.entries!==null"));
+    if (!(await evaluate("document.querySelector('#upload-location').textContent.includes('NAS A') && !document.querySelector('#upload-location').textContent.includes('archive')"))) throw new Error('Other-pane navigation changed upload destination display.');
+    await until(()=>evaluate("document.querySelector('#upload-status').textContent.startsWith('파일 저장 완료') && [...document.querySelectorAll('#source .row')].some(row=>row.title==="+JSON.stringify(options.uploadName)+")"));
     if (options.screenshot) {
       const layout = await request("Page.getLayoutMetrics");
       const captured = await request("Page.captureScreenshot",{format:"png",captureBeyondViewport:true,
@@ -608,7 +621,28 @@ try {
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     try { await until(() => evaluate("innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth")); }
     catch(error) { console.error(await evaluate("JSON.stringify({width:innerWidth,scroll:document.documentElement.scrollWidth,overflow:Array.from(document.querySelectorAll('body *')).filter(el=>el.getBoundingClientRect().right>innerWidth+1).slice(0,12).map(el=>({tag:el.tagName,id:el.id,class:el.className,width:el.getBoundingClientRect().width,right:el.getBoundingClientRect().right}))})")); throw error; }
-    console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,mobileWidth:390,mobileOverflow:false}));
+    await request("DOM.setFileInputFiles",{nodeId:input.nodeId,files:[options.logoutFile]});
+    await until(()=>evaluate("!document.querySelector('#upload-start').disabled"));
+    await evaluate(`window.logoutBaseFetch=window.fetch;window.staleUploadActions=0;window.releaseUpload=null;
+      window.fetch=async (url,opts)=>{
+        const path=new URL(url,location.href).pathname;
+        if(path==='/api/jobs/action' && opts?.method==='POST') window.staleUploadActions++;
+        const response=await window.logoutBaseFetch(url,opts);
+        if(path==='/api/uploads/chunk' && !window.releaseUpload) await new Promise(resolve=>{window.releaseUpload=resolve});
+        return response;
+      };
+      document.querySelector('#upload-form').requestSubmit();`);
+    await until(()=>evaluate("typeof window.releaseUpload==='function'"));
+    await evaluate("document.querySelector('#logout').click()");
+    await until(()=>evaluate("!active && !document.querySelector('#login').hidden"));
+    await setTimeout(1200);
+    await evaluate("document.querySelector('#password').value="+JSON.stringify(options.password)+";document.querySelector('#sign-in').requestSubmit()");
+    await until(()=>evaluate("active && !document.querySelector('#workspace').hidden"));
+    await evaluate("window.releaseUpload()");
+    await until(()=>evaluate("!uploadPending"));
+    if (!(await evaluate("window.staleUploadActions===0 && document.querySelector('#upload-status').textContent===''"))) throw new Error('A previous login changed the new session after upload cancellation.');
+    await evaluate("window.fetch=window.logoutBaseFetch");
+    console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,uploadToEitherPane:true,otherPaneNavigable:true,staleLoginUploadIgnored:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
     if (!(await evaluate("['source','target'].every(id=>document.querySelector('#'+id+' .history-back').textContent.includes('뒤로') && document.querySelector('#'+id+' .up').textContent.includes('위로'))"))) throw new Error("Navigation buttons did not show clear labels.");

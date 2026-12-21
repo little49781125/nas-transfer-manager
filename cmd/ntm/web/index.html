@@ -141,12 +141,13 @@
         <summary id="upload-title">PC에서 올리기</summary>
         <form id="upload-form">
           <label>파일<input id="upload-file" type="file" required></label>
+          <label>올릴 위치<select id="upload-pane"><option value="target">오른쪽</option><option value="source">왼쪽</option></select></label>
           <label class="check"><input id="upload-rename" type="checkbox">다른 이름으로 저장 (선택)</label>
           <label id="upload-name-label" hidden>새 파일 이름<input id="upload-name" maxlength="255" autocomplete="off"></label>
           <button id="upload-start" class="primary" disabled>올리기</button>
           <button id="upload-stop" type="button" class="quiet" disabled>중단</button>
         </form>
-
+        <p id="upload-location" class="job-detail" role="status"></p>
         <p id="upload-status" class="notice" role="status"></p>
       </details>
       <section class="pane jobs" aria-labelledby="jobs-title">

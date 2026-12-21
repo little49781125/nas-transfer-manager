@@ -40,6 +40,8 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
         configs=list(map(Path,prepared["configs"]))
         pc=Path(local)/"pc-large.bin"
         browser_file=Path(local)/"pc-browser.bin"
+        logout_file=Path(local)/"pc-logout.bin"
+        logout_file.write_bytes(b"temporary logout fixture" * 90000)
         for file,blocks in [(pc,128),(browser_file,32)]:
             with file.open("xb") as output:
                 block=bytes(range(256))*4096
@@ -115,12 +117,18 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 cfg=json.loads(configs[0].read_text(encoding="utf-8"))
                 payload={"origin":api.origin,"password":prepared["password"],"cert":cfg["tls_cert"],"chrome":str(chrome),
                          "profile":str(Path(local)/"browser"),"uploadMode":True,"uploadFile":str(browser_file),
-                         "uploadName":browser_file.name,"uploadModifiedMs":1700000000123,"screenshot":str(screenshot) if screenshot else None}
+                         "uploadName":browser_file.name,"logoutFile":str(logout_file),"uploadModifiedMs":1700000000123,"screenshot":str(screenshot) if screenshot else None}
                 subprocess.run([str(browser_node),str(Path(__file__).with_name("mvp_browser.mjs"))],
                                input=json.dumps(payload).encode(),check=True,timeout=90)
                 uploaded=root/"demo-b"/"received"/browser_file.name
                 assert hash_file(uploaded)==hash_file(browser_file)
                 assert uploaded.stat().st_mtime_ns==browser_file.stat().st_mtime_ns==1700000000123000000
+                left_upload=root/"demo-a"/"received"/browser_file.name
+                assert hash_file(left_upload)==hash_file(browser_file)
+                assert left_upload.stat().st_mtime_ns==browser_file.stat().st_mtime_ns
+                left_job=next(job for job in api.get("/api/jobs",node="demo-a") if job["spec"].get("upload") and job["spec"]["name"]==browser_file.name)
+                assert left_job["state"]=="complete" and left_job["received_sha256"]==hash_file(browser_file)
+                assert not (root/"demo-a"/"received"/logout_file.name).exists()
                 gui_job=next(job for job in api.get("/api/jobs",node="demo-b") if job["spec"].get("upload") and job["spec"]["name"]==browser_file.name)
                 assert gui_job["state"]=="complete" and 0<gui_job["resumed_at"]<browser_file.stat().st_size
                 gui_resume=gui_job["resumed_at"]
