@@ -397,7 +397,10 @@ function updateSelection(panel) {
     if (checkbox) checkbox.checked = selected;
   }
   clearCopyPlan();
-  byId(panel === source ? "selection-summary" : "selection-summary-target").textContent = "선택 " + chosen.length + "개";
+  const files = chosen.filter(item => !item.selection.directory);
+  const total = files.reduce((sum, item) => Number.isSafeInteger(item.bytes) && item.bytes >= 0 && Number.isSafeInteger(sum + item.bytes) ? sum + item.bytes : NaN, 0);
+  const selectedSize = files.length && Number.isSafeInteger(total) ? " · 파일 합계 " + size(total) : "";
+  byId(panel === source ? "selection-summary" : "selection-summary-target").textContent = "선택 " + chosen.length + "개" + selectedSize;
   if (panel === source) {
     const folders = chosen.filter(item=>item.selection.directory).length;
     byId("file-details").textContent = chosen.length > 1 ? "파일 " + (chosen.length-folders) + "개 · 폴더 " + folders + "개 선택" : chosen.length ? chosen[0].detail : "";
@@ -474,7 +477,7 @@ function renderFiles(panel, preserveSelection = false) {
       row.dataset.path = relative;
       const date = entry.modified_at ? new Date(entry.modified_at) : null;
       const item = {selection:{node:panel.node.value,share:panel.share.value,path:relative,...(entry.dir ? {directory:true} : {})},
-        detail:label + " · " + (entry.dir ? "폴더" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label};
+        detail:label + " · " + (entry.dir ? "폴더" : size(entry.size) + (date && !Number.isNaN(date.valueOf()) ? " · 수정 " + date.toLocaleString("ko-KR") : "")),label,bytes:entry.dir ? null : entry.size};
       panel.visibleEntries.push(item);
       {
         const checkbox = document.createElement("input");

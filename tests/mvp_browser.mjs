@@ -854,7 +854,11 @@ try {
     if (!(await evaluate("document.activeElement===keyboardRows.at(-1) && source.selected.size===1"))) throw new Error("End did not select the last visible item.");
     await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     if (!(await evaluate("(()=>{const input=document.querySelector('#source .file-filter');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented && source.selected.size===0})()"))) throw new Error("Ctrl+A interfered with text editing.");
-    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').click();document.querySelector('#source .column-sort[data-column=size]').click()");
+    await evaluate("document.querySelector('#source input[aria-label=\"sort-small.bin 복사 선택\"]').click();document.querySelector('#source input[aria-label=\"sort-large.bin 복사 선택\"]').click()");
+    if (!(await evaluate("document.querySelector('#selection-summary').textContent.includes('선택 2개 · 파일 합계 5 B')"))) throw new Error("Selected file sizes were not added.");
+    await evaluate("document.querySelector('#source input[aria-label=\"large-list 복사 선택\"]').click()");
+    if (!(await evaluate("document.querySelector('#selection-summary').textContent.includes('선택 3개 · 파일 합계 5 B')"))) throw new Error("Folder selection was incorrectly counted as file size.");
+    await evaluate("document.querySelector('#clear-selection').click();[...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').click();document.querySelector('#source .column-sort[data-column=size]').click()");
     if (!(await evaluate("source.selected.size===1 && source.selected.has('sort-small.bin') && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').classList.contains('selected') && !document.querySelector('#download').disabled"))) throw new Error("Sorting lost the selected file.");
     if (!(await evaluate("source.sort.value==='size' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') && target.sort.value==='name'"))) throw new Error("Descending size sorting or pane independence failed.");
     await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
