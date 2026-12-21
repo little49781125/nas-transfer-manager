@@ -854,7 +854,8 @@ try {
     if (!(await evaluate("document.activeElement===keyboardRows.at(-1) && source.selected.size===1"))) throw new Error("End did not select the last visible item.");
     await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     if (!(await evaluate("(()=>{const input=document.querySelector('#source .file-filter');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});input.dispatchEvent(event);return !event.defaultPrevented && source.selected.size===0})()"))) throw new Error("Ctrl+A interfered with text editing.");
-    await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').click();document.querySelector('#source .column-sort[data-column=size]').click()");
+    if (!(await evaluate("source.selected.size===1 && source.selected.has('sort-small.bin') && [...document.querySelectorAll('#source .row')].find(row=>row.title==='sort-small.bin').classList.contains('selected') && !document.querySelector('#download').disabled"))) throw new Error("Sorting lost the selected file.");
     if (!(await evaluate("source.sort.value==='size' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') && target.sort.value==='name'"))) throw new Error("Descending size sorting or pane independence failed.");
     await evaluate("document.querySelector('#source .column-sort[data-column=size]').click()");
     if (!(await evaluate("source.sort.value==='size-asc' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin')"))) throw new Error("Ascending size sorting failed.");
@@ -864,6 +865,11 @@ try {
     if (!(await evaluate("source.sort.value==='modified-asc' && [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-small.bin') < [...document.querySelectorAll('#source .row')].findIndex(row=>row.title==='sort-large.bin')"))) throw new Error("Oldest-first sorting failed.");
     await evaluate("document.querySelector('#source .column-sort[data-column=name]').click()");
     if (!(await evaluate("source.sort.value==='name' && document.querySelector('#source .column-sort[data-column=name]').getAttribute('aria-label').includes('오름차순')"))) throw new Error("Name sort header was not updated.");
+    await evaluate("document.querySelector('#source .file-sort').value='size';document.querySelector('#source .file-sort').dispatchEvent(new Event('change'))");
+    if (!(await evaluate("source.selected.size===1 && source.selected.has('sort-small.bin')"))) throw new Error("Sort menu lost the selected file.");
+    await evaluate("document.querySelector('#source .file-filter').value='sort-large';document.querySelector('#source .file-filter').dispatchEvent(new Event('input'))");
+    if (!(await evaluate("source.selected.size===0 && document.querySelector('#download').disabled"))) throw new Error("Filtering retained a hidden selection.");
+    await evaluate("document.querySelector('#source .file-filter').value='';document.querySelector('#source .file-filter').dispatchEvent(new Event('input'));document.querySelector('#source .file-sort').value='name';document.querySelector('#source .file-sort').dispatchEvent(new Event('change'))");
     await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='large-list').click()");
     await until(()=>evaluate("source.entries?.length===500 && source.cursor && !source.pageLoading"));
     if (!(await evaluate("(()=>{const row=document.querySelector('#source .row');const event=new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true});row.dispatchEvent(event);return event.defaultPrevented && source.selected.size===0 && document.querySelector('#notice').textContent.includes('100개')})()"))) throw new Error("Ctrl+A bypassed the selection limit.");

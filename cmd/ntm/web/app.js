@@ -1356,11 +1356,11 @@ for (const panel of [source, target]) {
   });
   panel.root.querySelector(".search-close").addEventListener("click", () => listFiles(panel));
   panel.filter.addEventListener("input", () => renderFiles(panel));
-  panel.sort.addEventListener("change", () => renderFiles(panel));
+  panel.sort.addEventListener("change", () => renderFiles(panel,true));
   for (const button of panel.root.querySelectorAll(".column-sort")) button.addEventListener("click", () => {
     const choices = columnSorts[button.dataset.column];
     panel.sort.value = panel.sort.value === choices[0] ? choices[1] : choices[0];
-    renderFiles(panel);
+    renderFiles(panel,true);
   });
   for (const button of panel.root.querySelectorAll(".reload-files")) button.addEventListener("click", () => panel.searchInfo ? searchFiles(panel,panel.searchInfo.query) : listFiles(panel));
   panel.root.querySelector(".more-files").addEventListener("click",()=>moreFiles(panel));
