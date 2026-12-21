@@ -1289,7 +1289,16 @@ byId("connections").addEventListener("click", () => {
   const panel = byId("connection-settings");
   panel.hidden = !panel.hidden;
   ++pasteGeneration;
-  if (!panel.hidden) loadConnectionSettings(); else ++settingsToken;
+  if (!panel.hidden) loadConnectionSettings();
+  else {
+    ++settingsToken;
+    pairIdentity = null;
+    byId("peer-identity").value = "";
+    byId("confirm-peer").checked = false;
+    byId("confirm-peer").disabled = true;
+    byId("register-peer").disabled = true;
+    byId("pair-preview").textContent = "";
+  }
 });
 byId("swap-panes").addEventListener("click", async () => {
   if (byId("swap-panes").disabled) return;
@@ -1363,6 +1372,8 @@ byId("pair-form").addEventListener("submit", async event => {
   const identity = pairIdentity, epoch = loginEpoch;
   pairingPending = true;
   byId("paste-peer").disabled = true;
+  byId("peer-identity").disabled = true;
+  byId("confirm-peer").disabled = true;
   byId("register-peer").disabled = true;
   try {
     await api("/api/peers", { identity, confirmed_fingerprint: identity.fingerprint });
@@ -1379,6 +1390,8 @@ byId("pair-form").addEventListener("submit", async event => {
   } finally {
     pairingPending = false;
     byId("paste-peer").disabled = false;
+    byId("peer-identity").disabled = false;
+    byId("confirm-peer").disabled = !pairIdentity;
     byId("register-peer").disabled = !pairIdentity || !byId("confirm-peer").checked;
   }
 });

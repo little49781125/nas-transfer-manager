@@ -1236,13 +1236,24 @@ try {
     if (!(await evaluate("document.querySelector('#peer-identity').value === '직접 입력' && document.querySelector('#register-peer').disabled"))) throw new Error("A stale clipboard response replaced newer input.");
     await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>" + JSON.stringify(JSON.stringify(options.pairIdentity)) + "}});document.querySelector('#paste-peer').click()");
     await until(() => evaluate("document.querySelector('#peer-identity').value.includes('demo-b') && !document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"));
+    await evaluate("document.querySelector('#confirm-peer').click();document.querySelector('#connections').click();document.querySelector('#connections').click()");
+    if (!(await evaluate("document.querySelector('#peer-identity').value==='' && !document.querySelector('#confirm-peer').checked && document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"))) throw new Error("Closing connection settings kept a previous confirmation.");
+    await evaluate("document.querySelector('#paste-peer').click()");
+    await until(() => evaluate("document.querySelector('#peer-identity').value.includes('demo-b') && !document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"));
     await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-a.txt').click();[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive').click()");
     await until(()=>evaluate("source.selected.size===1 && target.path==='archive' && target.entries!==null"));
     const registerFromUI = async (preloaded = false) => {
     if (!preloaded) await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
       ";document.querySelector('#peer-identity').dispatchEvent(new Event('input', {bubbles:true}))");
     if (!(await evaluate("document.querySelector('#register-peer').disabled && !document.querySelector('#confirm-peer').disabled"))) throw new Error("Fingerprint confirmation gate was missing.");
+    if (preloaded) await evaluate(`window.originalPairFetch=window.fetch;window.releasePair=null;
+      window.fetch=(url,options)=>url==='/api/peers' ? new Promise(resolve=>{window.releasePair=()=>resolve(window.originalPairFetch(url,options))}) : window.originalPairFetch(url,options)`);
     await evaluate("document.querySelector('#confirm-peer').click();document.querySelector('#register-peer').click()");
+    if (preloaded) {
+      await until(()=>evaluate("window.releasePair!==null && pairingPending"));
+      if (!(await evaluate("document.querySelector('#peer-identity').disabled && document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"))) throw new Error("A pending connection allowed its confirmation to be edited.");
+      await evaluate("window.fetch=window.originalPairFetch;window.releasePair()");
+    }
     await until(() => evaluate("Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state === 'connected'"));
     };
     await registerFromUI(true);
