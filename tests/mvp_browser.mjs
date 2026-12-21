@@ -1314,7 +1314,14 @@ try {
   await until(() => evaluate("source.entries!==null && source.node.value==='demo-a' && source.share.value==='received' && target.entries!==null && target.node.value==='demo-b' && target.share.value==='fixtures' && !document.querySelector('#swap-panes').disabled"));
   await until(() => evaluate("source.destinationState==='ready' && !document.querySelector('#new-folder-source').disabled"));
   if (!(await evaluate("document.querySelector('#new-folder').disabled"))) throw new Error("Read-only pane allowed folder creation.");
-  await evaluate("document.querySelector('#new-folder-source').click(); document.querySelector('#folder-name').value='left-gui-created'; document.querySelector('#folder-form').requestSubmit()");
+  await evaluate("document.querySelector('#new-folder-source').click(); document.querySelector('#folder-name').value='discarded'; document.querySelector('#folder-name').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
+  if (!(await evaluate("document.querySelector('#folder-form').hidden && document.activeElement.id==='new-folder-source' && document.querySelector('#folder-name').value===''"))) throw new Error("Escape did not cancel the folder form and restore focus.");
+  await evaluate(`window.folderFetch=window.fetch; window.releaseFolder=null;
+    window.fetch=(url,options)=>url==='/api/folders' ? new Promise(resolve=>{window.releaseFolder=()=>resolve(window.folderFetch(url,options))}) : window.folderFetch(url,options);
+    document.querySelector('#new-folder-source').click(); document.querySelector('#folder-name').value='left-gui-created'; document.querySelector('#folder-form').requestSubmit()`);
+  await until(() => evaluate("window.releaseFolder !== null && folderPending"));
+  if (!(await evaluate("document.querySelector('#folder-cancel').disabled && document.querySelector('#folder-name').disabled && !document.querySelector('#folder-form').hidden"))) throw new Error("A pending folder request looked cancellable.");
+  await evaluate("window.fetch=window.folderFetch; window.releaseFolder()");
   await until(() => evaluate("document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#source .files button')).some(button=>button.title==='left-gui-created') && !folderPending"));
   if (!(await evaluate("target.share.value==='fixtures' && target.node.value==='demo-b'"))) throw new Error("Creating a left folder changed the right pane.");
   await evaluate("document.querySelector('#swap-panes').click()");

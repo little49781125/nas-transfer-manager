@@ -343,6 +343,8 @@ function updateCopy() {
   byId("new-folder").disabled = !active || folderPending || copyPending || uploadPending || !writable;
   byId("new-folder-source").disabled = !active || folderPending || copyPending || uploadPending || !writablePane(source);
   byId("folder-form").querySelector("button").disabled = !active || folderPending || copyPending || uploadPending || !folderTarget || !writablePane(folderTarget.panel);
+  byId("folder-cancel").disabled = folderPending;
+  byId("folder-name").disabled = folderPending;
   source.root.inert = paneLocked(source);
   target.root.inert = paneLocked(target);
   const chosenUploadPane = byId("upload-pane").value === "source" ? source : target;
@@ -1750,7 +1752,22 @@ function openFolderForm(panel) {
 }
 byId("new-folder").addEventListener("click", () => openFolderForm(target));
 byId("new-folder-source").addEventListener("click", () => openFolderForm(source));
-byId("folder-cancel").addEventListener("click", () => { folderTarget = null; byId("folder-form").hidden = true; updateCopy(); });
+function cancelFolderForm() {
+  if (folderPending || !folderTarget) return;
+  const panel = folderTarget.panel;
+  folderTarget = null;
+  byId("folder-name").value = "";
+  byId("folder-form").hidden = true;
+  updateCopy();
+  byId(panel === source ? "new-folder-source" : "new-folder").focus();
+}
+byId("folder-cancel").addEventListener("click", cancelFolderForm);
+byId("folder-form").addEventListener("keydown", event => {
+  if (event.key !== "Escape" || folderPending) return;
+  event.preventDefault();
+  event.stopPropagation();
+  cancelFolderForm();
+});
 byId("folder-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!active || folderPending || copyPending || uploadPending || !folderTarget || !writablePane(folderTarget.panel)) return;
