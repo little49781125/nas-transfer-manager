@@ -1236,6 +1236,8 @@ try {
     if (!(await evaluate("document.querySelector('#peer-identity').value === '직접 입력' && document.querySelector('#register-peer').disabled"))) throw new Error("A stale clipboard response replaced newer input.");
     await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{readText:async()=>" + JSON.stringify(JSON.stringify(options.pairIdentity)) + "}});document.querySelector('#paste-peer').click()");
     await until(() => evaluate("document.querySelector('#peer-identity').value.includes('demo-b') && !document.querySelector('#confirm-peer').disabled && document.querySelector('#register-peer').disabled"));
+    await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-a.txt').click();[...document.querySelectorAll('#target .row')].find(row=>row.title==='archive').click()");
+    await until(()=>evaluate("source.selected.size===1 && target.path==='archive' && target.entries!==null"));
     const registerFromUI = async (preloaded = false) => {
     if (!preloaded) await evaluate("document.querySelector('#peer-identity').value = " + JSON.stringify(JSON.stringify(options.pairIdentity)) +
       ";document.querySelector('#peer-identity').dispatchEvent(new Event('input', {bubbles:true}))");
@@ -1244,6 +1246,7 @@ try {
     await until(() => evaluate("Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && document.querySelector('#connection-list li[data-node=demo-b]')?.dataset.state === 'connected'"));
     };
     await registerFromUI(true);
+    if (!(await evaluate("source.node.value==='demo-a' && source.selected.has('hello-demo-a.txt') && target.node.value==='demo-a' && target.path==='archive' && target.entries!==null"))) throw new Error("Adding a server reset an existing pane or selection.");
     if (!(await evaluate("(()=>{const row=document.querySelector('#connection-list li[data-node=demo-b]');return row.querySelector('.connection-state').textContent==='연결됨' && !row.querySelector('.peer-details').open})()"))) throw new Error("Peer list was not compact.");
     await evaluate("window.originalPeerFetch=window.fetch;window.fetch=async (...args)=>{const url=new URL(args[0],location.href);if(url.pathname==='/api/settings'){const response=await window.originalPeerFetch(...args), settings=await response.json();for(const id of ['demo-c','demo-d'])settings.peers.push({id,origin:'https://127.0.0.1:1',fingerprint:'a'.repeat(64),removable:false});return new Response(JSON.stringify(settings),{status:200,headers:{'Content-Type':'application/json'}})}if(url.pathname==='/api/peers/status' && ['demo-c','demo-d'].includes(url.searchParams.get('node')))return new Response(JSON.stringify({state:'unavailable'}),{status:200,headers:{'Content-Type':'application/json'}});return window.originalPeerFetch(...args)};loadConnectionSettings()");
     await until(()=>evaluate("document.querySelectorAll('#connection-list li[data-node]').length===3 && document.querySelector('#connection-list li[data-node=demo-d]')?.dataset.state==='unavailable'"));
@@ -1263,8 +1266,11 @@ try {
     await until(()=>evaluate("document.querySelector('#connection-list .remove-peer').textContent==='등록 해제'"));
     await evaluate("document.querySelector('#connection-list .peer-details').open=true;document.querySelector('#connection-list .remove-peer').click();document.querySelector('#connection-list .peer-details summary').click();document.querySelector('#connection-list .peer-details summary').click()");
     if (!(await evaluate("document.querySelector('#connection-list .remove-peer').textContent==='등록 해제'"))) throw new Error("Rapid collapse kept removal confirmation armed.");
+    await evaluate("target.node.value='demo-b';target.node.dispatchEvent(new Event('change'))");
+    await until(()=>evaluate("target.node.value==='demo-b' && target.entries!==null"));
     await evaluate("document.querySelector('#connection-list .remove-peer').click();document.querySelector('#connection-list .remove-peer').click()");
-    await until(() => evaluate("!Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && !document.querySelector('#connection-list li[data-node=demo-b]')"));
+    await until(() => evaluate("!Array.from(document.querySelector('#source .node').options).some(option => option.value === 'demo-b') && !document.querySelector('#connection-list li[data-node=demo-b]') && target.node.value==='demo-a' && target.entries!==null"));
+    if (!(await evaluate("source.selected.has('hello-demo-a.txt') && source.node.value==='demo-a'"))) throw new Error("Removing another server reset the unaffected pane.");
     await registerFromUI();
     await request("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
     await until(()=>evaluate("innerWidth===390 && document.documentElement.scrollWidth<=innerWidth"));

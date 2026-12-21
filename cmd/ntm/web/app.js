@@ -1044,6 +1044,28 @@ async function openWorkspace() {
   await Promise.all([loadShares(source), loadShares(target), refreshJobs()]);
 }
 
+async function refreshNodesAfterPeerChange(epoch) {
+  const data = await api("/api/nodes");
+  if (!active || epoch !== loginEpoch) return false;
+  if (data.local !== localNode || !Array.isArray(data.nodes) || !data.nodes.includes(localNode)) throw new Error("서버 목록을 확인할 수 없습니다.");
+  nodes = data.nodes;
+  const changed = [];
+  for (const panel of [source, target]) {
+    const selected = panel.node.value;
+    setOptions(panel.node, nodes.map(id => ({id, label:nodeLabel(id)})));
+    panel.node.value = nodes.includes(selected) ? selected : localNode;
+    if (panel.node.value !== selected) changed.push(loadShares(panel));
+  }
+  const jobsNode = byId("jobs-node").value;
+  setOptions(byId("jobs-node"), [{id:"",label:"모든 NAS"}, ...nodes.map(id => ({id,label:nodeLabel(id)}))]);
+  byId("jobs-node").value = nodes.includes(jobsNode) ? jobsNode : "";
+  ++jobsViewToken;
+  displayedJobs = []; displayedJobsIdentity = ""; jobsSnapshot = null;
+  updateCopy();
+  await Promise.all([...changed, refreshJobs()]);
+  return active && epoch === loginEpoch;
+}
+
 async function openDiscoveredShare(id, token) {
   if (!active || copyPending || token !== discoveryToken) return;
   try {
@@ -1226,18 +1248,20 @@ async function loadConnectionSettings() {
             warning.hidden = false;
             return;
           }
+          const epoch = loginEpoch;
           remove.disabled = true;
           try {
             await api("/api/peers/remove", {id: peer.id, fingerprint: peer.fingerprint, origin: peer.origin});
+            if (!active || epoch !== loginEpoch) return;
             notice.textContent = peer.id + " 서버 등록을 해제했습니다. 상대 서버의 등록은 해당 서버에서 관리하세요.";
-            await openWorkspace();
-            await loadConnectionSettings();
+            if (await refreshNodesAfterPeerChange(epoch) && !byId("connection-settings").hidden) await loadConnectionSettings();
           } catch (error) {
+            if (!active || epoch !== loginEpoch) return;
             notice.textContent = error.message;
             confirmed = false;
             remove.textContent = "등록 해제";
             remove.disabled = false;
-            await loadConnectionSettings();
+            if (!byId("connection-settings").hidden) await loadConnectionSettings();
           }
         });
         details.append(remove, warning);
@@ -1336,22 +1360,22 @@ byId("confirm-peer").addEventListener("change", () => { byId("register-peer").di
 byId("pair-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (pairingPending || !pairIdentity || !byId("confirm-peer").checked) return;
-  const identity = pairIdentity;
+  const identity = pairIdentity, epoch = loginEpoch;
   pairingPending = true;
   byId("paste-peer").disabled = true;
   byId("register-peer").disabled = true;
   try {
     await api("/api/peers", { identity, confirmed_fingerprint: identity.fingerprint });
+    if (!active || epoch !== loginEpoch) return;
     notice.textContent = identity.id + " 서버를 등록했습니다. 상대 서버에서도 이 서버를 등록하세요.";
     byId("peer-identity").value = "";
     pairIdentity = null;
     byId("confirm-peer").checked = false;
     byId("confirm-peer").disabled = true;
     byId("pair-preview").textContent = "";
-    await openWorkspace();
-    await loadConnectionSettings();
+    if (await refreshNodesAfterPeerChange(epoch) && !byId("connection-settings").hidden) await loadConnectionSettings();
   } catch (error) {
-    notice.textContent = error.message;
+    if (active && epoch === loginEpoch) notice.textContent = error.message;
   } finally {
     pairingPending = false;
     byId("paste-peer").disabled = false;
