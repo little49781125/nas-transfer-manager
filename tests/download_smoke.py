@@ -115,6 +115,7 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                                input=json.dumps(payload).encode(),check=True,timeout=60)
                 for node in ["demo-a","demo-b"]:
                     assert hash_file(downloads/f"hello-{node}.txt")==hash_file(root/node/"fixtures"/f"hello-{node}.txt")
+                assert hash_file(downloads/"drag-right.txt")==hash_file(root/"demo-b"/"fixtures"/"drag-right.txt")
                 assert hash_file(root / "demo-b" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
                 assert hash_file(root / "demo-a" / "fixtures" / "drag-root.txt") == hash_file(root / "demo-b" / "received" / "drag-root.txt")
                 assert hash_file(root / "demo-a" / "fixtures" / "drag-folder.txt") == hash_file(root / "demo-b" / "received" / "archive" / "drag-folder.txt")

@@ -691,7 +691,7 @@ try {
     })()`))) throw new Error("Copy history did not keep active and failed work visible or reveal completed records.");
     await until(()=>evaluate("source.entries!==null && target.destinationState==='ready' && target.path==='.'"));
     await evaluate("document.querySelector('#target .row').focus();document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'a',ctrlKey:true,bubbles:true,cancelable:true}))");
-    if (!(await evaluate("target.selected.size===target.visibleEntries.length && target.selected.size>0"))) throw new Error('Right-pane Ctrl+A failed.');
+    if (!(await evaluate("target.selected.size===target.visibleEntries.length && target.selected.size>1 && document.querySelector('#download-target').disabled"))) throw new Error('Right-pane Ctrl+A or multi-file download guard failed.');
     await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))");
     if (!(await evaluate("target.selected.size===0"))) throw new Error('Right-pane Escape failed.');
     await evaluate(`window.syntheticDrag=(name,destination)=>{
@@ -777,6 +777,14 @@ try {
     await until(()=>evaluate("source.node.value==='demo-a' && source.share.value==='fixtures' && source.entries!==null && target.node.value==='demo-b' && target.destinationState==='ready'"));
     await evaluate("target.share.value='fixtures';target.share.dispatchEvent(new Event('change'))");
     await until(()=>evaluate("target.share.value==='fixtures' && target.entries!==null && [...document.querySelectorAll('#target .row')].some(row=>row.title==='drag-right.txt')"));
+    await evaluate("document.querySelector('#target input[aria-label=\"nested 복사 선택\"]').click()");
+    if (!(await evaluate("document.querySelector('#download-target').disabled"))) throw new Error('Folder download was enabled in the right pane.');
+    await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='drag-right.txt').click()");
+    if (!(await evaluate("!document.querySelector('#download-target').disabled"))) throw new Error('Selected right-pane file could not be downloaded.');
+    await evaluate("document.querySelector('#download-target').click()");
+    await until(async()=> (await readFile(join(options.downloadDirectory,'drag-right.txt'),'utf8').catch(()=>null))==='synthetic right to left drag');
+    await evaluate("document.querySelector('#clear-selection-target').click()");
+    if (!(await evaluate("document.querySelector('#download-target').disabled"))) throw new Error('Right-pane download retained a cleared selection.');
     await evaluate(`window.rightDrag=(name='drag-right.txt',destination=document.querySelector('#source .files'))=>{
       const row=[...document.querySelectorAll('#target .row')].find(item=>item.title===name),transfer=new DataTransfer();
       row.dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true,dataTransfer:transfer}));
@@ -1073,7 +1081,7 @@ try {
     catch(error) { console.error(await evaluate("JSON.stringify({last:lastFocusedPane,active:document.activeElement?.tagName,src:document.querySelector('#source').getBoundingClientRect().width,dst:document.querySelector('#target').getBoundingClientRect().width,tab:document.querySelector('#mobile-target').getAttribute('aria-pressed'),inner:innerWidth,media:matchMedia('(max-width:720px)').matches})")); throw error; }
     await request("Emulation.setDeviceMetricsOverride",{width:1280,height:900,deviceScaleFactor:1,mobile:false});
     await until(()=>evaluate("document.querySelector('#source').getBoundingClientRect().width>0 && document.querySelector('#target').getBoundingClientRect().width>0"));
-    console.log(JSON.stringify({browser:"Chrome headless",mouseDragBothDirections:true,simulatedDropOnFolderBothDirections:true,dragConflictPreserved:true,dragMultiSelectBothDirections:true,foreignAndStaleDragIgnored:true,mobileTabCopy:true,mobileReverseCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,autoPagedScrolling:true,mobileAutoPagedScrolling:true,bothPanesAutoPage:true,pageFailureNeedsRetry:true,scrollFocusAndSelectionPreserved:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
+    console.log(JSON.stringify({browser:"Chrome headless",mouseDragBothDirections:true,simulatedDropOnFolderBothDirections:true,dragConflictPreserved:true,dragMultiSelectBothDirections:true,foreignAndStaleDragIgnored:true,mobileTabCopy:true,mobileReverseCopy:true,mobileBatchCancel:true,resizeKeepsFocusedPane:true,localFileDownloaded:true,remoteFileDownloaded:true,downloadFromEitherPane:true,fileMetadataVisible:true,folderDownloadDisabled:true,sortableFileColumns:true,autoPagedScrolling:true,mobileAutoPagedScrolling:true,bothPanesAutoPage:true,pageFailureNeedsRetry:true,scrollFocusAndSelectionPreserved:true,fileSizesVisibleOnBothSides:true,largerFolderSelectionTarget:true,manySharesRemainSelectable:true,historyAcrossFoldersSharesServersAndSearch:true,swapRestoresFoldersAndClearsSelection:true,configuredShareOpensDirectly:true,missingShareShowsError:true,deniedShareShowsError:true,staleShareOpenIgnored:true,mobileWidths:[320,390],mobileOverflow:false}));
   } else if (options.treeMode) {
     await until(() => evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]')"));
     await evaluate("document.querySelector('#source input[aria-label=\"gui-tree 복사 선택\"]').click()");

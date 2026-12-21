@@ -320,7 +320,8 @@ function updateCopy() {
   byId("copy-to-source").textContent = target.selected.size > 1 ? "선택한 " + target.selected.size + "개를 여기에 복사" : "여기에 복사";
   byId("copy-retry").disabled = !active || copyPending || uploadPending || !copyRecovery;
   byId("copy-dismiss").disabled = copyPending;
-  byId("download").disabled = !active || copyPending || !sourceReady || !source.selection || source.selection.directory === true;
+  byId("download").disabled = !active || paneLocked(source) || !sourceReady || !source.selection || source.selection.directory === true;
+  byId("download-target").disabled = !active || paneLocked(target) || target.pageLoading || !/^[a-f0-9]{64}$/.test(target.identity) || !target.selection || target.selection.directory === true;
   byId("swap-panes").disabled = !active || copyPending || uploadPending || folderPending || Boolean(folderTarget) || Boolean(copyRecovery) ||
     !source.node.value || !source.share.value || !target.node.value || !target.share.value ||
     !sourceReady || target.pageLoading || !/^[a-f0-9]{64}$/.test(target.identity);
@@ -1622,16 +1623,18 @@ byId("select-visible-target").addEventListener("click",()=>{
   target.anchor = null; updateSelection(target);
 });
 byId("clear-selection-target").addEventListener("click",()=>{ if (!paneLocked(target)) { clearFileSelection(target); updateSelection(target); } });
-byId("download").addEventListener("click", () => {
-  if (!active || !source.selection || source.selection.directory || !/^[a-f0-9]{64}$/.test(source.identity)) return;
+function downloadFrom(panel) {
+  if (!active || paneLocked(panel) || panel.pageLoading || !panel.selection || panel.selection.directory || !/^[a-f0-9]{64}$/.test(panel.identity)) return;
   const link = document.createElement("a");
-  link.href = pathURL("/api/download", {...source.selection,source_identity:source.identity});
-  link.download = source.selection.path.split("/").at(-1);
+  link.href = pathURL("/api/download", {...panel.selection,source_identity:panel.identity});
+  link.download = panel.selection.path.split("/").at(-1);
   document.body.append(link);
   link.click();
   link.remove();
   notice.textContent = "PC에 저장을 시작했습니다. 브라우저의 다운로드 목록에서 확인할 수 있습니다.";
-});
+}
+byId("download").addEventListener("click", () => downloadFrom(source));
+byId("download-target").addEventListener("click", () => downloadFrom(target));
 
 function hashUploadFile(file, signal, epoch) {
   return new Promise((resolve, reject) => {
