@@ -819,6 +819,13 @@ function transferEstimate(job) {
   return "남은 전송 시간 약 " + duration;
 }
 
+function transferRateText(job) {
+  const rate = job.bytes_per_second, total = job.source_meta?.size, done = job.bytes;
+  if (!["running", "receiving"].includes(job.state) || !Number.isFinite(rate) || rate <= 0 ||
+      !Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done >= total) return "";
+  return " · 현재 " + (rate < 1 ? "1 B/s 미만" : size(Math.round(rate)) + "/s");
+}
+
 function renderJobs() {
   if (!active || !jobsSnapshot || jobsSnapshot.selectedNode !== byId("jobs-node").value) return;
   const {results,requestedNodes,selectedNode} = jobsSnapshot;
@@ -876,7 +883,7 @@ function renderJobs() {
     progress.max = Math.max(1, job.source_meta.size);
     progress.value = job.state === "complete" ? progress.max : job.bytes;
     progress.setAttribute("aria-label", "복사 진행률");
-    const rate = job.bytes_per_second > 0 ? " · 현재 " + size(job.bytes_per_second) + "/s" : "";
+    const rate = transferRateText(job);
     row.append(heading, element("p", size(job.bytes) + " / " + size(job.source_meta.size) + rate, "job-detail"), progress);
     const estimate = transferEstimate(job);
     if (estimate) row.append(element("p", estimate, "job-detail transfer-estimate"));
