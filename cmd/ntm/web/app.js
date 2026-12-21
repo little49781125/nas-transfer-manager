@@ -305,7 +305,7 @@ function setOptions(select, values) {
 }
 
 function updateCopy() {
-  if (folderTarget && (folderTarget.node !== target.node.value || folderTarget.share !== target.share.value || folderTarget.path !== target.path || folderTarget.identity !== target.identity)) {
+  if (folderTarget && (folderTarget.node !== folderTarget.panel.node.value || folderTarget.share !== folderTarget.panel.share.value || folderTarget.path !== folderTarget.panel.path || folderTarget.identity !== folderTarget.panel.identity)) {
     folderTarget = null;
     byId("folder-form").hidden = true;
   }
@@ -340,8 +340,9 @@ function updateCopy() {
   byId("copy-route").textContent = !target.share.value ? "저장할 폴더를 선택해 주세요." : target.searchInfo ? "검색 결과에서 저장할 폴더를 열어 주세요." :
     destinationState !== "ready" ? destinationMessages[destinationState] || destinationMessages.unverified :
       (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
-  byId("new-folder").disabled = !active || folderPending || copyPending || !writable;
-  byId("folder-form").querySelector("button").disabled = !active || folderPending || !writable;
+  byId("new-folder").disabled = !active || folderPending || copyPending || uploadPending || !writable;
+  byId("new-folder-source").disabled = !active || folderPending || copyPending || uploadPending || !writablePane(source);
+  byId("folder-form").querySelector("button").disabled = !active || folderPending || copyPending || uploadPending || !folderTarget || !writablePane(folderTarget.panel);
   source.root.inert = paneLocked(source);
   target.root.inert = paneLocked(target);
   const chosenUploadPane = byId("upload-pane").value === "source" ? source : target;
@@ -1738,31 +1739,38 @@ byId("logout").addEventListener("click", async () => {
     notice.textContent = error.message;
   }
 });
-byId("new-folder").addEventListener("click", () => {
-  folderTarget = { node: target.node.value, share: target.share.value, path: target.path, identity:target.identity };
+function openFolderForm(panel) {
+  if (!active || folderPending || copyPending || uploadPending || !writablePane(panel)) return;
+  folderTarget = { panel, node: panel.node.value, share: panel.share.value, path: panel.path, identity:panel.identity };
+  panel.root.querySelector(".file-columns").before(byId("folder-form"));
+  byId("folder-name").value = "";
   byId("folder-form").hidden = false;
   updateCopy();
   byId("folder-name").focus();
-});
+}
+byId("new-folder").addEventListener("click", () => openFolderForm(target));
+byId("new-folder-source").addEventListener("click", () => openFolderForm(source));
 byId("folder-cancel").addEventListener("click", () => { folderTarget = null; byId("folder-form").hidden = true; updateCopy(); });
 byId("folder-form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (folderPending || byId("new-folder").disabled || !folderTarget) return;
-  const {identity,...chosenTarget} = folderTarget;
+  if (!active || folderPending || copyPending || uploadPending || !folderTarget || !writablePane(folderTarget.panel)) return;
+  const {identity,panel,...chosenTarget} = folderTarget;
+  const epoch = loginEpoch;
   const request = { ...chosenTarget, name: byId("folder-name").value };
   folderPending = true;
   updateCopy();
   try {
     const created = await api("/api/folders", request, undefined, {"X-NTM-Target-Identity":identity});
+    if (!active || epoch !== loginEpoch) return;
     notice.textContent = request.node + " / " + request.share + " / " + created.path + " 폴더를 만들었습니다.";
     byId("folder-name").value = "";
     folderTarget = null;
     byId("folder-form").hidden = true;
-    if (target.node.value === request.node && target.share.value === request.share && target.path === request.path) {
-      await listFiles(target);
+    if (panel.node.value === request.node && panel.share.value === request.share && panel.path === request.path && panel.identity === identity) {
+      await listFiles(panel);
     }
   } catch (error) {
-    notice.textContent = error.message;
+    if (active && epoch === loginEpoch) notice.textContent = error.message;
   } finally {
     folderPending = false;
     updateCopy();

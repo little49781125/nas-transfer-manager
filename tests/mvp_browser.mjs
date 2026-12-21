@@ -1312,6 +1312,11 @@ try {
   }
   await evaluate("source.share.value='received';source.share.dispatchEvent(new Event('change'));target.share.value='fixtures';target.share.dispatchEvent(new Event('change'))");
   await until(() => evaluate("source.entries!==null && source.node.value==='demo-a' && source.share.value==='received' && target.entries!==null && target.node.value==='demo-b' && target.share.value==='fixtures' && !document.querySelector('#swap-panes').disabled"));
+  await until(() => evaluate("source.destinationState==='ready' && !document.querySelector('#new-folder-source').disabled"));
+  if (!(await evaluate("document.querySelector('#new-folder').disabled"))) throw new Error("Read-only pane allowed folder creation.");
+  await evaluate("document.querySelector('#new-folder-source').click(); document.querySelector('#folder-name').value='left-gui-created'; document.querySelector('#folder-form').requestSubmit()");
+  await until(() => evaluate("document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#source .files button')).some(button=>button.title==='left-gui-created') && !folderPending"));
+  if (!(await evaluate("target.share.value==='fixtures' && target.node.value==='demo-b'"))) throw new Error("Creating a left folder changed the right pane.");
   await evaluate("document.querySelector('#swap-panes').click()");
   await until(() => evaluate("source.entries!==null && source.node.value==='demo-b' && source.share.value==='fixtures' && target.entries!==null && target.node.value==='demo-a' && target.share.value==='received'"));
   await evaluate("[...document.querySelectorAll('#source .row')].find(row=>row.title==='hello-demo-b.txt').click()");
