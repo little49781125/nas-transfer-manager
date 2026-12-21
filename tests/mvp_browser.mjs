@@ -830,6 +830,7 @@ try {
     await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
     await evaluate("document.querySelector('#mobile-target').click();document.querySelector('#clear-selection-target').click();document.querySelector('#target input[aria-label=\"drag-mobile.txt 복사 선택\"]').click();document.querySelector('#mobile-source').click()");
     if (!(await evaluate("!document.querySelector('#reverse-copy-action').hidden && !document.querySelector('#copy-to-source').disabled && document.querySelector('#mobile-target').textContent.includes('1') && document.documentElement.scrollWidth<=320"))) throw new Error('Reverse mobile copy was unavailable.');
+    if (!(await evaluate("document.querySelector('#reverse-copy-route').textContent.includes('선택한 1개 항목') && document.querySelector('#reverse-copy-route').textContent.includes(source.share.selectedOptions[0].textContent)"))) throw new Error('Reverse copy did not show its destination.');
     await evaluate("document.querySelector('#copy-to-source').click()");
     await until(()=>evaluate("[...document.querySelectorAll('#jobs li')].some(row=>row.textContent.includes('drag-mobile.txt') && row.textContent.includes('검증 완료'))"));
     await request("Emulation.clearDeviceMetricsOverride");

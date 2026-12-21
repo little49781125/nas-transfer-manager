@@ -326,8 +326,6 @@ function updateCopy() {
     !source.node.value || !source.share.value || !target.node.value || !target.share.value ||
     !sourceReady || target.pageLoading || !/^[a-f0-9]{64}$/.test(target.identity);
   copyButton.textContent = source.selected.size > 1 ? "선택한 " + source.selected.size + "개를 여기에 복사" : "여기에 복사";
-  const location = nodeLabel(target.node.value) + " › " + (target.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
-    (target.path === "." ? "" : " › " + target.path.split("/").join(" › "));
   const destinationMessages = {
     checking: "저장할 폴더를 확인하는 중입니다.",
     read_only: "이 폴더는 보기만 가능합니다. 저장할 수 있는 다른 폴더를 선택하세요.",
@@ -336,10 +334,16 @@ function updateCopy() {
     unavailable: "폴더의 연결 상태가 바뀌었습니다. 새로고침해 다시 열어 주세요.",
     unverified: "저장 가능 여부를 확인할 수 없습니다. 양쪽 앱의 버전을 확인해 주세요.",
   };
-  const destinationState = target.share.selectedOptions[0]?.dataset.writable === "false" ? "read_only" : target.destinationState;
-  byId("copy-route").textContent = !target.share.value ? "저장할 폴더를 선택해 주세요." : target.searchInfo ? "검색 결과에서 저장할 폴더를 열어 주세요." :
-    destinationState !== "ready" ? destinationMessages[destinationState] || destinationMessages.unverified :
-      (source.selected.size ? "선택한 " + source.selected.size + "개 항목 → " : "저장할 위치: ") + location;
+  function destinationText(panel, selectionCount) {
+    const location = nodeLabel(panel.node.value) + " › " + (panel.share.selectedOptions[0]?.textContent || "공유 폴더 선택") +
+      (panel.path === "." ? "" : " › " + panel.path.split("/").join(" › "));
+    const state = panel.share.selectedOptions[0]?.dataset.writable === "false" ? "read_only" : panel.destinationState;
+    return !panel.share.value ? "저장할 폴더를 선택해 주세요." : panel.searchInfo ? "검색 결과에서 저장할 폴더를 열어 주세요." :
+      state !== "ready" ? destinationMessages[state] || destinationMessages.unverified :
+        (selectionCount ? "선택한 " + selectionCount + "개 항목 → " : "저장할 위치: ") + location;
+  }
+  byId("copy-route").textContent = destinationText(target, source.selected.size);
+  byId("reverse-copy-route").textContent = destinationText(source, target.selected.size);
   byId("new-folder").disabled = !active || folderPending || copyPending || uploadPending || !writable;
   byId("new-folder-source").disabled = !active || folderPending || copyPending || uploadPending || !writablePane(source);
   byId("folder-form").querySelector("button").disabled = !active || folderPending || copyPending || uploadPending || !folderTarget || !writablePane(folderTarget.panel);
