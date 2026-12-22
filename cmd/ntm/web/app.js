@@ -742,6 +742,34 @@ async function searchFiles(panel, query) {
   }
 }
 
+function setShareChoices(panel, data, selected) {
+  setOptions(panel.share, data.map(share => ({ id: share.id, writable: share.writable,
+    label: shareLabel(share) + (share.writable ? "" : " · 보기만 가능") })));
+  if (selected !== undefined) panel.share.value = selected;
+  const shortcuts = data.length <= 5 ? data : [];
+  panel.root.querySelector(".share-shortcuts").replaceChildren(...shortcuts.map(share => {
+    const button = element("button","📁 " + shareLabel(share),"quiet");
+    button.type = "button"; button.dataset.share = share.id;
+    button.addEventListener("click",()=>{
+      if (!active || paneLocked(panel)) return;
+      panel.share.value = share.id; navigateFolder(panel,".");
+    });
+    return button;
+  }));
+}
+
+async function refreshSharesAfterDiscovery(panel, token, removedID = "") {
+  if (!active || token !== discoveryToken || panel.node.value !== localNode) return;
+  if (removedID && panel.share.value === removedID) { await loadShares(panel); return; }
+  const panelToken = panel.token, node = panel.node.value, selected = panel.share.value;
+  const data = await api(pathURL("/api/shares", {node}));
+  if (!active || token !== discoveryToken || panel.token !== panelToken || panel.node.value !== node || panel.share.value !== selected) return;
+  if (selected && !data.some(share => share.id === selected)) { await loadShares(panel); return; }
+  setShareChoices(panel, data, selected);
+  showFolderLocation(panel);
+  updateCopy();
+}
+
 async function loadShares(panel, historyLocation = null) {
   panel.restoringPosition = null;
   panel.restoreWhenVisible = false;
@@ -760,8 +788,7 @@ async function loadShares(panel, historyLocation = null) {
   try {
     const data = await api(pathURL("/api/shares", { node: panel.node.value }));
     if (token !== panel.token || !active) return;
-    setOptions(panel.share, data.map(share => ({ id: share.id, writable: share.writable,
-      label: shareLabel(share) + (share.writable ? "" : " · 보기만 가능") })));
+    setShareChoices(panel, data);
     if (historyLocation) {
       if (!data.some(share => share.id === historyLocation.share)) {
         panel.share.value = "";
@@ -779,17 +806,6 @@ async function loadShares(panel, historyLocation = null) {
       if (writable) panel.share.value = writable.id;
     }
     panel.filter.value = "";
-    // The selector remains complete; avoid an unbounded wall of duplicate shortcuts.
-    const shortcuts = data.length <= 5 ? data : [];
-    panel.root.querySelector(".share-shortcuts").replaceChildren(...shortcuts.map(share => {
-      const button = element("button","📁 " + shareLabel(share),"quiet");
-      button.type = "button"; button.dataset.share = share.id;
-      button.addEventListener("click",()=>{
-        if (!active || paneLocked(panel)) return;
-        panel.share.value = share.id; navigateFolder(panel,".");
-      });
-      return button;
-    }));
     if (historyLocation?.query != null) return await searchFiles(panel, historyLocation.query);
     return await listFiles(panel);
   } catch (error) {
@@ -1126,7 +1142,7 @@ function renderDiscoveryResult(result, token) {
             approve.textContent = "폴더 열기";
             approve.disabled = false;
             connectedID = approved.id;
-            await Promise.all([refreshApprovedShares(), loadShares(source), loadShares(target)]);
+            await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(target, token)]);
             byId("discovery-message").textContent = "읽기 전용으로 연결했습니다.";
             await openDiscoveredShare(connectedID, token);
           } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
@@ -1158,7 +1174,7 @@ async function refreshApprovedShares() {
       try {
         await api("/api/discovery/remove", {id:share.id, identity:share.identity});
         if (!active || token !== discoveryToken) return;
-        await Promise.all([refreshApprovedShares(), loadShares(source), loadShares(target)]);
+        await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token, share.id), refreshSharesAfterDiscovery(target, token, share.id)]);
         byId("discovery-results").replaceChildren();
         byId("discovery-message").textContent = "공유 연결을 해제했습니다. 파일은 보존했습니다.";
       } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }

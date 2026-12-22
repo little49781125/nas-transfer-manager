@@ -2,7 +2,7 @@
 
 **두 NAS의 폴더를 한 화면에서 열고, 파일을 선택해 안전하게 복사하세요.**
 
-[English](README.md) · [설치](docs/INSTALLATION.md) · [개발 계획](docs/ROADMAP.md) · [기여하기](CONTRIBUTING.md)
+[English](README.md) · [설치](docs/INSTALLATION.ko.md) · [개발 계획](docs/ROADMAP.md) · [기여하기](CONTRIBUTING.md)
 
 같은 웹앱을 두 NAS에 설치하는 파일 관리자입니다. 어느 NAS에 접속해도 양쪽 폴더를 탐색하고 복사를 시작할 수 있습니다. 파일 데이터는 NAS끼리 직접 주고받습니다.
 
@@ -50,7 +50,7 @@ sh scripts/run-local.sh
 
 Docker에 연결하고 앱에서 허용한 폴더만 표시됩니다. 연결하지 않은 모든 공유를 자동으로 볼 수 있는 것은 아닙니다. 쓰기 대상과 내부 임시 저장소는 소유권·권한·디렉터리 식별·마운트 경계·링크 검사를 통과해야 합니다. 읽을 수 있다고 쓰기도 안전한 것은 아닙니다.
 
-Synology ACL 때문에 POSIX 권한이 다르게 보일 수 있습니다. 오류를 없애려고 기존 ACL을 제거하거나 root 실행·전체 볼륨 연결·보호 검사 해제를 하지 마세요. 실제 공유 연결은 [설치 안내](docs/INSTALLATION.md)와 [Synology 제한](docs/SYNOLOGY.md)을 먼저 확인하세요.
+Synology ACL 때문에 POSIX 권한이 다르게 보일 수 있습니다. 오류를 없애려고 기존 ACL을 제거하거나 root 실행·전체 볼륨 연결·보호 검사 해제를 하지 마세요. 실제 공유 연결은 [설치 안내](docs/INSTALLATION.ko.md)와 [Synology 제한](docs/SYNOLOGY.md)을 먼저 확인하세요.
 
 ## 함께 만들어요
 
