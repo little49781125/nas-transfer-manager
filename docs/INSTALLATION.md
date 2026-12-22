@@ -65,6 +65,8 @@ Connecting a real share is an explicit deployment decision. Begin with a dedicat
 
 The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename, deletion and trash are also not implemented. Use this preview only where these limitations are acceptable.
 
+For a separate new preview with explicitly mounted read-only folders, see the [read-only share walkthrough](READ_ONLY_SHARES.md). It is not an update path for an existing NAS installation.
+
 ## Updating
 
 Pause jobs, verify that no transfer is active, stop the app normally and make a consistent private backup. The product's `-backup-managed`/`-verify-backup` commands are offline tools: the original data must be stopped and the backup kept private. Preserve administrator credentials, certificates, identities, peers and job records. Initial setup is never an upgrade command. Automatic upgrade/migration/restore tooling is not part of this public preview.
