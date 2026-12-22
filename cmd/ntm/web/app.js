@@ -1203,6 +1203,11 @@ function renderDiscoveryResult(result, token) {
         await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token), refreshSharesAfterDiscovery(target, token)]);
         if (active && token === discoveryToken) byId("discovery-message").textContent = completed + "개 폴더를 읽기 전용으로 연결했습니다.";
       } catch(error) {
+        // A request can fail after the server saved it. Re-read current state,
+        // without repeating any approval, before showing the partial result.
+        if (active && token === discoveryToken) {
+          await Promise.allSettled([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token), refreshSharesAfterDiscovery(target, token)]);
+        }
         if (active && token === discoveryToken) byId("discovery-message").textContent = completed + " / " + selected.length + "개 연결 · 중단됨. 연결 상태를 다시 확인하세요.";
       } finally {
         shareApprovalBusy = false;
