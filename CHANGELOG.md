@@ -12,6 +12,7 @@
 - Choose either open pane as the destination for a PC upload.
 - Save a selected file from either pane to the PC.
 - Create folders in either writable pane without switching their locations.
+- Allow explicitly mounted, isolated read-only shares to be added at startup to an existing discovery configuration without rewriting it; DSM hardware validation is pending.
 - Load the next page when scrolling through a large folder, preserving selection and position.
 - Keep the server list compact while retaining per-server connection details and removal confirmation.
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.
