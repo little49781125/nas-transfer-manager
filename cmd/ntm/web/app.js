@@ -27,6 +27,8 @@ let settingsToken = 0;
 let discoveryToken = 0;
 let discoveryEnabled = false;
 let discoveryPending = false;
+let shareApprovalBusy = false;
+let updateDiscoveryBatch = () => {};
 let uploadPending = false;
 let uploadAbort = null;
 let uploadPane = null;
@@ -1107,9 +1109,24 @@ function closeDiscovery() {
   byId("dsm-password").value = ""; byId("dsm-otp").value = "";
   byId("approved-shares").replaceChildren();
   byId("discovery-results").replaceChildren();
+  byId("discovery-batch").hidden = true;
+  updateDiscoveryBatch = () => {};
 }
 
 function renderDiscoveryResult(result, token) {
+    const candidates = [];
+    function updateBatch() {
+      const available = candidates.filter(item => item.row.isConnected && item.row.dataset.state === "candidate" && !item.blocked);
+      const selected = available.filter(item => item.confirm.checked);
+      byId("discovery-batch").hidden = available.length < 2;
+      byId("discovery-select-all").disabled = shareApprovalBusy || available.length === 0;
+      byId("discovery-connect-selected").disabled = shareApprovalBusy || selected.length === 0;
+      byId("discovery-connect-selected").textContent = selected.length ? "선택한 " + selected.length + "개 연결" : "선택한 폴더 연결";
+      for (const item of candidates) {
+        item.confirm.disabled = shareApprovalBusy || item.blocked || item.row.dataset.state !== "candidate";
+        item.approve.disabled = shareApprovalBusy || item.blocked || (item.row.dataset.state === "candidate" && !item.confirm.checked);
+      }
+    }
     const labels = {configured: "열 수 있는 폴더", candidate: "읽기 전용으로 연결할 수 있는 폴더", unmapped: "아직 연결하지 않은 공유 · 설치 시 접근 범위 선택 필요", unavailable: "경로 또는 컨테이너 읽기 권한 확인 필요", restricted: "DSM 목록·읽기 권한 제한", excluded: "접근 대상에서 제외"};
     byId("discovery-results").replaceChildren(...result.shares.map(share => {
       const row = element("li", "");
@@ -1122,35 +1139,78 @@ function renderDiscoveryResult(result, token) {
         row.append(browse);
       }
       if (share.state === "candidate" && share.approval_token) {
-        let connectedID = "";
         const label = element("label", "", "check");
         const confirm = document.createElement("input");
         confirm.type = "checkbox";
         label.append(confirm, document.createTextNode("이 공유를 관리자와 등록된 상대 서버에 읽기 전용으로 공개합니다."));
         const approve = element("button", "이 폴더 연결", "quiet approve-share");
         approve.disabled = true;
-        confirm.addEventListener("change", () => { approve.disabled = !confirm.checked; });
+        const item = {share, row, confirm, approve, blocked:false};
+        item.connected = approved => {
+          row.dataset.state = "configured";
+          row.dataset.exportId = approved.id;
+          status.textContent = "승인 완료 · 읽기 전용 연결";
+          approve.textContent = "폴더 열기";
+          label.hidden = true;
+        };
+        candidates.push(item);
+        confirm.addEventListener("change", updateBatch);
         approve.addEventListener("click", async () => {
-          if (row.dataset.state === "configured") { await openDiscoveredShare(connectedID, token); return; }
-          if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !row.isConnected || !confirm.checked) return;
-          approve.disabled = true; confirm.disabled = true;
+          if (shareApprovalBusy) return;
+          if (row.dataset.state === "configured") { await openDiscoveredShare(row.dataset.exportId, token); return; }
+          if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !row.isConnected || !confirm.checked || item.blocked) return;
+          shareApprovalBusy = true; updateBatch();
           try {
             const approved = await api("/api/discovery/approve", {token:share.approval_token, dsm_path:share.dsm_path, confirmed:true});
             if (!active || token !== discoveryToken) return;
-            row.dataset.state = "configured";
-            status.textContent = "승인 완료 · 읽기 전용 연결";
-            approve.textContent = "폴더 열기";
-            approve.disabled = false;
-            connectedID = approved.id;
+            if (!/^dsm-[a-f0-9]{24}$/.test(approved?.id || "") || approved.dsm_path !== share.dsm_path) throw new Error("연결 결과를 확인할 수 없습니다.");
+            item.connected(approved);
             await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(target, token)]);
             byId("discovery-message").textContent = "읽기 전용으로 연결했습니다.";
-            await openDiscoveredShare(connectedID, token);
-          } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
+            await openDiscoveredShare(approved.id, token);
+          } catch(error) { if (active && token === discoveryToken) { item.blocked = true; byId("discovery-message").textContent = error.message + " 연결 상태를 다시 확인하세요."; } }
+          finally { shareApprovalBusy = false; if (active) updateDiscoveryBatch(); }
         });
         row.append(label, approve);
       }
       return row;
     }));
+    byId("discovery-select-all").onclick = () => {
+      if (shareApprovalBusy || token !== discoveryToken || byId("discovery-panel").hidden) return;
+      for (const item of candidates) if (item.row.dataset.state === "candidate" && !item.blocked) item.confirm.checked = true;
+      updateBatch();
+    };
+    byId("discovery-connect-selected").onclick = async () => {
+      if (shareApprovalBusy || !active || token !== discoveryToken || byId("discovery-panel").hidden) return;
+      const selected = candidates.filter(item => item.row.isConnected && item.row.dataset.state === "candidate" && item.confirm.checked && !item.blocked);
+      if (!selected.length) return;
+      shareApprovalBusy = true; updateBatch();
+      let completed = 0;
+      try {
+        for (const item of selected) {
+          if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !item.row.isConnected) return;
+          try {
+            const approved = await api("/api/discovery/approve", {token:item.share.approval_token, dsm_path:item.share.dsm_path, confirmed:true});
+            if (!active || token !== discoveryToken || byId("discovery-panel").hidden || !item.row.isConnected) return;
+            if (!/^dsm-[a-f0-9]{24}$/.test(approved?.id || "") || approved.dsm_path !== item.share.dsm_path) throw new Error("연결 결과를 확인할 수 없습니다.");
+            item.connected(approved); completed++;
+            byId("discovery-message").textContent = completed + " / " + selected.length + "개 연결";
+          } catch(error) {
+            item.blocked = true;
+            throw error;
+          }
+        }
+        await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token), refreshSharesAfterDiscovery(target, token)]);
+        if (active && token === discoveryToken) byId("discovery-message").textContent = completed + "개 폴더를 읽기 전용으로 연결했습니다.";
+      } catch(error) {
+        if (active && token === discoveryToken) byId("discovery-message").textContent = completed + " / " + selected.length + "개 연결 · 중단됨. 연결 상태를 다시 확인하세요.";
+      } finally {
+        shareApprovalBusy = false;
+        if (active) updateDiscoveryBatch();
+      }
+    };
+    updateDiscoveryBatch = updateBatch;
+    updateBatch();
     byId("discovery-message").textContent = result.source === "mounted" ? "열 폴더를 선택하세요." : "공유 " + result.shares.length + "개 확인 · DSM 로그아웃 완료.";
 }
 
@@ -1215,6 +1275,8 @@ byId("discovery-form").addEventListener("submit", async event => {
   byId("dsm-otp").value = "";
   enableDiscoveryForm();
   byId("discovery-results").replaceChildren();
+  byId("discovery-batch").hidden = true;
+  updateDiscoveryBatch = () => {};
   byId("discovery-message").textContent = "공유 목록을 조회하고 있습니다.";
   try {
     const result = await api("/api/discovery/scan", credentials);

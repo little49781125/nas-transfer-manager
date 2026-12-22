@@ -645,6 +645,25 @@ try {
     console.log(JSON.stringify({browser:"Chrome headless",streamedFullFileHash:true,uploadStoppedAndResumed:true,uploadPauseStateVerified:true,receiverSHA256Complete:true,destinationHeldStable:true,uploadToEitherPane:true,otherPaneNavigable:true,staleLoginUploadIgnored:true,mobileWidth:390,mobileOverflow:false}));
   } else if (options.downloadMode) {
     await request("Browser.setDownloadBehavior",{behavior:"allow",downloadPath:options.downloadDirectory});
+    await evaluate(`window.savedDiscoveryFetch=window.fetch;window.batchCalls=[];window.batchFail=false;
+      window.fetch=async (url,opts)=>{if(url==='/api/discovery/approve'){const body=JSON.parse(opts.body);window.batchCalls.push(body.dsm_path);if(window.batchFail && window.batchCalls.length===2)return new Response(JSON.stringify({error:'synthetic error'}),{status:503,headers:{'Content-Type':'application/json'}});return new Response(JSON.stringify({id:'dsm-'+String(window.batchCalls.length).padStart(24,'0'),dsm_path:body.dsm_path}),{status:200,headers:{'Content-Type':'application/json'}})}if(url==='/api/discovery/approved')return new Response('[]',{status:200,headers:{'Content-Type':'application/json'}});return window.savedDiscoveryFetch(url,opts)};
+      window.batchFixtures={source:'mounted',shares:['one','two','three'].map(name=>({name,state:'candidate',dsm_path:'/volume1/'+name,approval_token:'synthetic-'+name}))};
+      document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult(window.batchFixtures,discoveryToken);`);
+    if (!(await evaluate("!document.querySelector('#discovery-batch').hidden && document.querySelector('#discovery-connect-selected').disabled"))) throw new Error('Bulk share connection lacked explicit selection.');
+    await evaluate("document.querySelector('#discovery-select-all').click();document.querySelector('#discovery-connect-selected').click()");
+    await until(()=>evaluate("!shareApprovalBusy && window.batchCalls.length===3 && document.querySelectorAll('#discovery-results [data-state=configured]').length===3"));
+    if (!(await evaluate("document.querySelector('#discovery-message').textContent.includes('3개 폴더') && window.batchCalls.join(',')==='/volume1/one,/volume1/two,/volume1/three'"))) throw new Error('Bulk read-only approval did not finish in order.');
+    await evaluate("window.batchCalls=[];window.batchFail=true;renderDiscoveryResult(window.batchFixtures,discoveryToken);document.querySelector('#discovery-select-all').click();document.querySelector('#discovery-connect-selected').click()");
+    await until(()=>evaluate("!shareApprovalBusy && window.batchCalls.length===2 && document.querySelector('#discovery-message').textContent.includes('중단됨')"));
+    if (!(await evaluate("document.querySelectorAll('#discovery-results [data-state=configured]').length===1 && document.querySelectorAll('#discovery-results [data-state=candidate]')[0].querySelector('.approve-share').disabled && window.batchCalls.length===2"))) throw new Error('Bulk approval retried or continued after an uncertain result.');
+    await evaluate(`window.batchCalls=[];window.releaseBatch=null;window.fetch=(url,opts)=>{if(url==='/api/discovery/approve'){const body=JSON.parse(opts.body);window.batchCalls.push(body.dsm_path);return new Promise(resolve=>{window.releaseBatch=()=>resolve(new Response(JSON.stringify({id:'dsm-000000000000000000000001',dsm_path:body.dsm_path}),{status:200,headers:{'Content-Type':'application/json'}}))})}return window.savedDiscoveryFetch(url,opts)};renderDiscoveryResult(window.batchFixtures,discoveryToken);document.querySelector('#discovery-select-all').click();document.querySelector('#discovery-connect-selected').click()`);
+    await until(()=>evaluate("window.releaseBatch!==null && shareApprovalBusy"));
+    await evaluate("closeDiscovery();document.querySelector('#discovery-panel').hidden=false;renderDiscoveryResult(window.batchFixtures,discoveryToken)");
+    if (!(await evaluate("document.querySelector('#discovery-select-all').disabled"))) throw new Error('A second share batch could start while the first request was pending.');
+    await evaluate("window.releaseBatch()");
+    await until(()=>evaluate("!shareApprovalBusy && !document.querySelector('#discovery-select-all').disabled"));
+    if (!(await evaluate("window.batchCalls.length===1 && document.querySelectorAll('#discovery-results [data-state=configured]').length===0"))) throw new Error('Closing share settings allowed stale requests or results.');
+    await evaluate("window.fetch=window.savedDiscoveryFetch;closeDiscovery()");
     if (!(await evaluate("['source','target'].every(id=>document.querySelector('#'+id+' .history-back').textContent.includes('뒤로') && document.querySelector('#'+id+' .up').textContent.includes('위로'))"))) throw new Error("Navigation buttons did not show clear labels.");
     const safeShareClose=await (async()=>{
       const result=await request('Runtime.evaluate',{awaitPromise:true,returnByValue:true,expression:`(async()=>{
@@ -1187,15 +1206,21 @@ try {
     if (!(await evaluate("document.querySelector('#dsm-password').value === '' && document.querySelector('#dsm-otp').value === '' && document.querySelector('#source .share').options.length === 2"))) throw new Error("Discovery retained credentials or expanded file access.");
     if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate]')?.textContent.includes('new-photos') && document.querySelector('#discovery-results [data-state=unmapped]')"))) throw new Error("Candidate and mount mapping results were missing.");
     if (options.scopedDiscovery) {
-      if (!(await evaluate("document.querySelectorAll('#discovery-volumes li').length === 3 && [...document.querySelectorAll('#discovery-volumes li')].every(row=>row.textContent.includes('지정 공유'))"))) throw new Error("Scoped share mapping was not shown.");
+      if (!(await evaluate("document.querySelectorAll('#discovery-volumes li').length === " + (options.batchDiscovery ? 4 : 3) + " && [...document.querySelectorAll('#discovery-volumes li')].every(row=>row.textContent.includes('지정 공유'))"))) throw new Error("Scoped share mapping was not shown.");
       await evaluate("[...document.querySelectorAll('#discovery-results li[data-state=configured]')].find(row=>row.querySelector('strong').textContent==='received').querySelector('button').click()");
       await until(()=>evaluate("document.querySelector('#discovery-panel').hidden && document.querySelector('#source .share').value==='received' && source.entries!==null && source.identity.length===64"));
       await evaluate("document.querySelector('#discovery').click()");
       await until(()=>evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#discovery-results [data-state=candidate] .approve-share')"));
     }
       if (!(await evaluate("document.querySelector('#discovery-results [data-state=candidate] .approve-share').disabled"))) throw new Error("Share confirmation gate missing.");
-      await evaluate("document.querySelector('#discovery-results [data-state=candidate] input[type=checkbox]').click();document.querySelector('#discovery-results [data-state=candidate] .approve-share').click()");
-      await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries!==null && document.querySelector('#source .share').options.length === 3"));
+      if (options.batchDiscovery) {
+        await evaluate("document.querySelector('#discovery-select-all').click();document.querySelector('#discovery-connect-selected').click()");
+        await until(()=>evaluate("!shareApprovalBusy && [...document.querySelectorAll('#discovery-results [data-state=configured] strong')].filter(x=>['new-photos','new-videos'].includes(x.textContent)).length===2"));
+        await evaluate("[...document.querySelectorAll('#discovery-results [data-state=configured]')].find(row=>row.querySelector('strong').textContent==='new-photos').querySelector('button').click()");
+      } else {
+        await evaluate("document.querySelector('#discovery-results [data-state=candidate] input[type=checkbox]').click();document.querySelector('#discovery-results [data-state=candidate] .approve-share').click()");
+      }
+      await until(() => evaluate("document.querySelector('#discovery-panel').hidden && source.entries!==null && document.querySelector('#source .share').options.length === " + (options.batchDiscovery ? 4 : 3)));
       await until(() => evaluate("Array.from(document.querySelectorAll('#source .files button')).some(button => button.title === 'approved-source.bin')"));
       await evaluate("Array.from(document.querySelectorAll('#source .files button')).find(button => button.title === 'approved-source.bin').click();document.querySelector('#copy').click()");
       await until(() => evaluate("Array.from(document.querySelectorAll('#jobs li')).some(row => row.textContent.includes('approved-source.bin') && row.textContent.includes('검증 완료') && /SHA-256 [a-f0-9]{64}/.test(row.textContent))"));
@@ -1209,6 +1234,10 @@ try {
       await evaluate("document.querySelector('#discovery').click()");
       await until(()=>evaluate("!document.querySelector('#discovery-panel').hidden && document.querySelector('#approved-shares .remove-share')"));
       await evaluate("document.querySelector('#approved-shares .remove-share').click();document.querySelector('#approved-shares .remove-share').click()");
+      if (options.batchDiscovery) {
+        await until(()=>evaluate("document.querySelectorAll('#approved-shares .remove-share').length===1"));
+        await evaluate("document.querySelector('#approved-shares .remove-share').click();document.querySelector('#approved-shares .remove-share').click()");
+      }
       await until(() => evaluate("document.querySelectorAll('#approved-shares li').length === 0 && document.querySelector('#source .share').options.length === 2"));
       console.log(JSON.stringify({browser:"Chrome headless",discoveryFromUI:true,credentialsCleared:true,explicitApprovalRequired:true,approvedSourceCopied:true,removalFromUI:true,mountMappingVisible:true}));
   } else if (options.threeNodeMode) {

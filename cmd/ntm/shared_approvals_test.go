@@ -90,6 +90,37 @@ func TestShareApprovalRequiresFreshConfirmationAndPreservesReadOnly(t *testing.T
 	}
 }
 
+func TestSeveralMountedSharesCanBeApprovedIndependently(t *testing.T) {
+	n, _ := approvalFixture(t)
+	root := n.discovery.cfg.Volumes[0].Path
+	if err := os.Mkdir(filepath.Join(root, "videos"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	result := discoveryResult{Shares: []discoveredShare{
+		n.discovery.mapShare(shareFixture("photos", "/volume1/photos")),
+		n.discovery.mapShare(shareFixture("videos", "/volume1/videos")),
+	}}
+	if err := n.issueShareCandidates(&result); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range result.Shares {
+		if item.ApprovalToken == "" {
+			t.Fatal("missing candidate", item)
+		}
+		record, status, err := n.approveShare(item.ApprovalToken, item.DSMPath, true)
+		if err != nil || status != 200 {
+			t.Fatal(status, err)
+		}
+		e := n.getExport(record.ID)
+		if e == nil || e.cfg.Writable {
+			t.Fatal("approval was not read-only")
+		}
+		if _, err := e.createFolder(".", "forbidden"); err == nil {
+			t.Fatal("approved share unexpectedly writable")
+		}
+	}
+}
+
 func TestShareApprovalRestoresAndDisablesChangedDirectory(t *testing.T) {
 	n, row := approvalFixture(t)
 	record, _, err := n.approveShare(row.ApprovalToken, row.DSMPath, true)
