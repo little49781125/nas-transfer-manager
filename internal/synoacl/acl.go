@@ -91,7 +91,9 @@ func (a ACL) Fingerprint() string {
 
 // Policy's operators are explicitly configured NAS administrator identities,
 // not accounts discovered from a file's ACL. The service's actual OS groups
-// must be supplied separately. Deployment must verify those host mappings.
+// must be supplied separately. Membership does not establish trust: a group
+// must also be explicitly trusted. Deployment must verify and monitor its
+// host membership; this policy cannot freeze group membership.
 type Policy struct {
 	service                      uint32
 	users, groups, serviceGroups map[uint32]bool
@@ -116,9 +118,6 @@ func NewPolicy(service uint32, serviceGroups, operatorUsers, operatorGroups []ui
 			seen[id] = true
 			input.dst[id] = true
 		}
-	}
-	for id := range p.serviceGroups {
-		p.groups[id] = true
 	}
 	return p, nil
 }
