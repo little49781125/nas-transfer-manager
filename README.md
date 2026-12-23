@@ -49,6 +49,15 @@ cd nas-transfer-manager
 sh scripts/run-local.sh
 ```
 
+If you only have Docker Desktop and do not want to install Go, build the image and run the PowerShell launcher:
+
+```powershell
+docker build -t ntm:local-ui-trash .
+.\scripts\run-local-docker.ps1
+```
+
+It creates two fresh synthetic volumes and serves the nodes on ports `18543` and `18544`. No NAS folder is mounted.
+
 The launcher prepares two disposable nodes, certificates and example files. Open the HTTPS address printed in the terminal and use the generated **demo** password. The local demo uses a self-signed certificate; verify that you are opening the printed loopback address. Never reuse your DSM password for the demo.
 
 1. Log in and choose a server and folder in each pane.

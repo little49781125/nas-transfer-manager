@@ -35,6 +35,15 @@ Linux:
 sh scripts/run-local.sh
 ```
 
+Go를 설치하지 않고 Docker Desktop만 사용할 때는 다음을 실행하세요. 비밀번호는 화면에 저장하지 않고 한 번만 입력합니다.
+
+```powershell
+docker build -t ntm:local-ui-trash .
+.\scripts\run-local-docker.ps1
+```
+
+새 합성 볼륨 두 개가 만들어지고 `18543`, `18544` 포트에 각각 실행됩니다. 이 데모는 NAS 폴더를 연결하지 않습니다.
+
 터미널에 표시된 로컬 HTTPS 주소로 접속하고 자동 생성된 연습용 비밀번호로 로그인하세요. 로컬 전용 자체 서명 인증서를 사용하므로 표시된 loopback 주소인지 먼저 확인합니다. DSM 비밀번호를 연습용으로 사용하지 마세요. macOS의 네이티브 실행은 지원을 검증하지 않았습니다.
 
 1. 양쪽에서 서버와 폴더를 선택합니다.
