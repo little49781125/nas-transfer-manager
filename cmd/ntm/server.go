@@ -578,9 +578,13 @@ func (n *node) handler() http.Handler {
 	admin("POST /api/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, false) })
 	admin("POST /api/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, false) })
 	admin("POST /api/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, true) })
+	admin("POST /api/files/restore", func(w http.ResponseWriter, r *http.Request) { n.restoreFileHandler(w, r, false) })
+	admin("GET /api/trash", func(w http.ResponseWriter, r *http.Request) { n.trashListHandler(w, r, false) })
 	peer("POST /peer/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, true) })
 	peer("POST /peer/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, false) })
 	peer("POST /peer/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, true) })
+	peer("POST /peer/files/restore", func(w http.ResponseWriter, r *http.Request) { n.restoreFileHandler(w, r, true) })
+	peer("GET /peer/trash", func(w http.ResponseWriter, r *http.Request) { n.trashListHandler(w, r, true) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
