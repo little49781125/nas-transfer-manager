@@ -63,7 +63,7 @@ Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docke
 - The app sees only explicitly connected and approved folders. It cannot automatically access an unmounted host share.
 - Writable folders and private staging must pass ownership, permissions, directory identity, mount-boundary and link checks. Read-only access does not imply safe write access.
 - Synology ACLs can produce different POSIX mode views. **Do not disable the checks, remove existing ACLs, run as root or mount the whole NAS to make an error disappear.** General ACL-preserving writes remain a development task.
-- Existing destinations are refused. File and folder rename and recoverable trash/restore are available only on explicitly configured writable shares. Trash is not automatically purged after 30 days yet, and automatic source deletion or rollback are not available. File previews and archive creation or extraction are outside the current scope.
+- Existing destinations are refused. File and folder rename and recoverable trash/restore are available only on explicitly configured writable shares. Valid trash records older than 30 days are purged when that trash is opened; ambiguous records are preserved, and automatic source deletion or rollback are not available. File previews and archive creation or extraction are outside the current scope.
 - A checksum confirms the copied contents. It does not prove the health of a storage pool or make concurrently edited source files a consistent snapshot.
 - Keep the service on a trusted network. It is an early developer preview, not an audited internet-facing file service.
 
