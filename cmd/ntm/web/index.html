@@ -10,7 +10,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-mark" aria-hidden="true">⇄</span> NAS Transfer Manager</div>
-    <div class="header-actions"><button id="discovery" class="quiet" hidden>공유 폴더</button><button id="connections" class="quiet" hidden>서버 연결</button><button id="security" class="quiet" hidden>비밀번호 변경</button><button id="logout" class="quiet" hidden>로그아웃</button></div>
+    <div class="header-actions"><button id="discovery" class="quiet" hidden>공유 폴더</button><button id="trash" class="quiet" hidden>휴지통</button><button id="connections" class="quiet" hidden>서버 연결</button><button id="security" class="quiet" hidden>비밀번호 변경</button><button id="logout" class="quiet" hidden>로그아웃</button></div>
   </header>
   <main>
     <section id="login" class="login-wrap" aria-labelledby="login-title">
@@ -80,6 +80,11 @@
         <h3>승인한 읽기 전용 공유</h3>
 
         <ul id="approved-shares" aria-label="승인한 읽기 전용 공유"></ul>
+      </section>
+      <section id="trash-panel" class="pane connection-settings" aria-labelledby="trash-title" hidden>
+        <div class="pane-heading"><h2 id="trash-title">휴지통</h2><button id="trash-refresh" class="quiet">새로고침</button></div>
+        <p id="trash-message" class="notice" role="status">쓰기 가능한 폴더를 선택하세요.</p>
+        <ul id="trash-list" aria-label="휴지통 목록"></ul>
       </section>
       <section id="connection-settings" class="pane connection-settings" aria-labelledby="connection-title" hidden>
         <div class="pane-heading"><h2 id="connection-title">서버 연결</h2><button id="check-connections" class="quiet">상태 확인</button></div>
