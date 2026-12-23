@@ -366,8 +366,46 @@ function updateCopy() {
   byId("clear-selection").disabled = paneLocked(source) || source.selected.size === 0;
   byId("select-visible-target").disabled = !active || paneLocked(target) || target.entries === null || target.visibleEntries.length === 0 || target.visibleEntries.length > selectionLimit;
   byId("clear-selection-target").disabled = paneLocked(target) || target.selected.size === 0;
+  updateMutationButtons(source, "source");
+  updateMutationButtons(target, "target");
   byId("copy-rate").disabled = !active || copyPending;
   for (const panel of [source,target]) { updatePageControls(panel); updateHistoryButtons(panel); }
+}
+
+function updateMutationButtons(panel, name) {
+  const allowed = active && !paneLocked(panel) && panel.selected.size === 1 && writablePane(panel) && !copyPending && !uploadPending;
+  byId("rename-" + name).disabled = !allowed;
+  byId("remove-" + name).disabled = !allowed;
+}
+
+async function mutateSelected(panel, action) {
+  if (!active || paneLocked(panel) || panel.selected.size !== 1 || !writablePane(panel) || copyPending || uploadPending) return;
+  const item = [...panel.selected.values()][0];
+  const label = item.label || item.selection.path;
+  let newName = "";
+  if (action === "rename") {
+    newName = window.prompt("새 이름", label);
+    if (newName === null) return;
+    newName = newName.trim();
+    if (!newName) { notice.textContent = "새 이름을 입력하세요."; return; }
+  } else if (!window.confirm("'" + label + "'을(를) 삭제할까요? 삭제한 항목은 복구할 수 없습니다.")) {
+    return;
+  }
+  const suffix = panel === source ? "source" : "target";
+  const button = byId((action === "rename" ? "rename-" : "remove-") + suffix);
+  button.disabled = true;
+  try {
+    const route = action === "rename" ? "/api/files/rename" : "/api/files/remove";
+    const payload = {...item.selection, ...(action === "rename" ? {new_name:newName} : {})};
+    await api(route, payload, undefined, {"X-NTM-Target-Identity":panel.identity});
+    notice.textContent = action === "rename" ? "이름을 바꿨습니다." : "삭제했습니다.";
+    clearFileSelection(panel);
+    await listFiles(panel);
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    updateMutationButtons(panel, suffix);
+  }
 }
 
 function size(bytes) {
@@ -1554,6 +1592,10 @@ for (const panel of [source, target]) {
     navigateFolder(panel,panel.path.split("/").slice(0, -1).join("/") || ".");
   });
 }
+byId("rename-source").addEventListener("click", () => void mutateSelected(source, "rename"));
+byId("remove-source").addEventListener("click", () => void mutateSelected(source, "remove"));
+byId("rename-target").addEventListener("click", () => void mutateSelected(target, "rename"));
+byId("remove-target").addEventListener("click", () => void mutateSelected(target, "remove"));
 byId("sign-in").addEventListener("submit", async event => {
   event.preventDefault();
   const password = byId("password");
@@ -1932,3 +1974,4 @@ setInterval(refreshJobs, 1600);
 openWorkspace().catch(() => showLogin()).finally(() => {
   byId("sign-in").querySelector("button").disabled = false;
 });
+
