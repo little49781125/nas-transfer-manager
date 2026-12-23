@@ -63,7 +63,7 @@ In the first server, open **서버 연결**, choose **연결 정보 복사**, an
 
 Connecting a real share is an explicit deployment decision. Begin with a dedicated read-only test share and minimum UID/group access; follow [Synology notes](SYNOLOGY.md). This example intentionally mounts no host share, homes, whole volume or Docker socket.
 
-The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares; 30-day automatic purge is not implemented. Use this preview only where these limitations are acceptable.
+The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares; valid trash records older than 30 days are purged when opened, while ambiguous records are preserved. Use this preview only where these limitations are acceptable.
 
 For a separate new preview with explicitly mounted read-only folders, see the [read-only share walkthrough](READ_ONLY_SHARES.md). It is not an update path for an existing NAS installation.
 
