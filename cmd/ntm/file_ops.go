@@ -204,7 +204,7 @@ func (e *export) listTrash() ([]trashView, error) {
 			itemPath := trashDir + "/" + record.ID + ".item"
 			item, itemErr := e.root.Lstat(itemPath)
 			if itemErr == nil && item.Mode()&os.ModeSymlink == 0 {
-				if e.root.Remove(itemPath) == nil {
+				if e.root.RemoveAll(itemPath) == nil {
 					_ = e.root.Remove(trashDir + "/" + record.ID + ".json")
 					continue
 				}
