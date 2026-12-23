@@ -82,6 +82,8 @@ func (e *export) mutationParent(filePath string) (*os.File, string, error) {
 }
 
 func (e *export) removePath(filePath string) (fileMutationResult, error) {
+	e.mutationMu.Lock()
+	defer e.mutationMu.Unlock()
 	parent, _, err := e.mutationParent(filePath)
 	if err != nil {
 		return fileMutationResult{}, err
@@ -127,6 +129,8 @@ func (e *export) removePath(filePath string) (fileMutationResult, error) {
 }
 
 func (e *export) restorePath(id string) (fileMutationResult, error) {
+	e.mutationMu.Lock()
+	defer e.mutationMu.Unlock()
 	if len(id) != 32 {
 		return fileMutationResult{}, errPath
 	}
@@ -172,6 +176,8 @@ func (e *export) restorePath(id string) (fileMutationResult, error) {
 }
 
 func (e *export) listTrash() ([]trashView, error) {
+	e.mutationMu.Lock()
+	defer e.mutationMu.Unlock()
 	dir, err := e.open(trashDir, true)
 	if os.IsNotExist(err) {
 		return []trashView{}, nil
@@ -217,6 +223,8 @@ func (e *export) listTrash() ([]trashView, error) {
 }
 
 func (e *export) renamePath(filePath, newName string) (fileMutationResult, error) {
+	e.mutationMu.Lock()
+	defer e.mutationMu.Unlock()
 	if !validName(newName) || filePath == "." {
 		return fileMutationResult{}, errPath
 	}
