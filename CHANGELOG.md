@@ -2,6 +2,8 @@
 
 ## Unreleased developer preview
 
+- Add confirmed file/folder rename and delete actions for explicitly configured writable shares, with path containment, symlink rejection and destination collision protection.
+
 - Simplify the file browser, allow swapping the two panes, and add independent back/forward navigation across folders, shares, servers and search results. Remove the text-preview UI; file previews and archives are outside the current scope.
 - Show recent copy speed and the estimated remaining transfer time.
 - Simplify copying and pasting server connection information while requiring fingerprint confirmation.
@@ -25,3 +27,4 @@
 - Initial public contributor, security, installation and release documentation.
 
 No stable release has been published. General Synology ACL-preserving writes, native macOS support and media/trash/archive features are not completed.
+
