@@ -98,6 +98,15 @@ func (e *export) renameNoReplace(_ *os.File, _, _ string, oldPath, newPath strin
 	return e.root.Rename(oldPath, newPath)
 }
 
+func (e *export) moveNoReplace(_, _ *os.File, _, _ string, oldPath, newPath string) error {
+	if _, err := e.root.Lstat(newPath); err == nil {
+		return os.ErrExist
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return e.root.Rename(oldPath, newPath)
+}
+
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {
 	name := stageName(id)
 	if info, err := e.root.Lstat(name); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
