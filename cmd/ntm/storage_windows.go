@@ -94,6 +94,10 @@ func (e *export) mkdirChild(_ *os.File, name string) error {
 	return e.root.Mkdir(name, 0700)
 }
 
+func (e *export) renameNoReplace(_ *os.File, oldName, newName string) error {
+	return e.root.Rename(oldName, newName)
+}
+
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {
 	name := stageName(id)
 	if info, err := e.root.Lstat(name); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
@@ -170,3 +174,4 @@ func lockExistingState(file *os.File) error {
 	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
 		0, 1, 0, &windows.Overlapped{})
 }
+
