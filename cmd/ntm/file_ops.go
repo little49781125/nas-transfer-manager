@@ -29,6 +29,7 @@ type fileMutationResult struct {
 }
 
 const trashDir = ".ntm-trash"
+const trashRetention = 30 * 24 * time.Hour
 
 type trashRecord struct {
 	ID           string    `json:"id"`
@@ -184,6 +185,7 @@ func (e *export) listTrash() ([]trashView, error) {
 		return nil, err
 	}
 	result := make([]trashView, 0, len(rows))
+	now := time.Now().UTC()
 	for _, row := range rows {
 		if row.IsDir() || !strings.HasSuffix(row.Name(), ".json") {
 			continue
@@ -193,11 +195,24 @@ func (e *export) listTrash() ([]trashView, error) {
 			continue
 		}
 		var record trashRecord
-		if json.Unmarshal(raw, &record) != nil || len(record.ID) != 32 || !validPath(record.OriginalPath) {
+		if json.Unmarshal(raw, &record) != nil || len(record.ID) != 32 || !validPath(record.OriginalPath) || record.DeletedAt.IsZero() {
 			continue
+		}
+		if record.DeletedAt.Before(now.Add(-trashRetention)) {
+			// Expiry is deliberately best-effort: only a fully valid record and
+			// its matching non-symlink item may be removed. Ambiguous entries stay.
+			itemPath := trashDir + "/" + record.ID + ".item"
+			item, itemErr := e.root.Lstat(itemPath)
+			if itemErr == nil && item.Mode()&os.ModeSymlink == 0 {
+				if e.root.Remove(itemPath) == nil {
+					_ = e.root.Remove(trashDir + "/" + record.ID + ".json")
+					continue
+				}
+			}
 		}
 		result = append(result, trashView{ID: record.ID, OriginalPath: record.OriginalPath, DeletedAt: record.DeletedAt})
 	}
+	_ = syncDirectory(dir)
 	return result, nil
 }
 
