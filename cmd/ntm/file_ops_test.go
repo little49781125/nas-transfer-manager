@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func fileOpsExport(t *testing.T) (*export, string) {
@@ -75,6 +77,38 @@ func TestFileOpsRejectSymlinkAndStage(t *testing.T) {
 	}
 	if _, err := e.renamePath(stageDir, "other"); !errors.Is(err, errPath) {
 		t.Fatalf("stage rename was accepted: %v", err)
+	}
+}
+
+func TestFileOpsTrashExpiry(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("old.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
+	raw, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record trashRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.DeletedAt = time.Now().UTC().Add(-trashRetention - time.Hour)
+	raw, _ = json.Marshal(record)
+	if err := os.WriteFile(meta, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.listTrash()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("expired trash remains: rows=%d err=%v", len(rows), err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
+		t.Fatal("expired trash item remains")
 	}
 }
 
