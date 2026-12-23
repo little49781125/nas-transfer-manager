@@ -576,7 +576,11 @@ func (n *node) handler() http.Handler {
 	n.uploadRoutes(admin, peer)
 	n.searchRoutes(admin, peer)
 	admin("POST /api/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, false) })
+	admin("POST /api/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, false) })
+	admin("POST /api/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, true) })
 	peer("POST /peer/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, true) })
+	peer("POST /peer/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, false) })
+	peer("POST /peer/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, true) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -612,3 +616,4 @@ func (n *node) handler() http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
+
