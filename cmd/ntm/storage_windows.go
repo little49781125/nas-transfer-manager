@@ -94,8 +94,8 @@ func (e *export) mkdirChild(_ *os.File, name string) error {
 	return e.root.Mkdir(name, 0700)
 }
 
-func (e *export) renameNoReplace(_ *os.File, oldName, newName string) error {
-	return e.root.Rename(oldName, newName)
+func (e *export) renameNoReplace(_ *os.File, _, _ string, oldPath, newPath string) error {
+	return e.root.Rename(oldPath, newPath)
 }
 
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {
