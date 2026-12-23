@@ -26,5 +26,5 @@
 - Korean UI with source/destination panes, folder shortcuts, multi-selection and verification details.
 - Initial public contributor, security, installation and release documentation.
 
-No stable release has been published. General Synology ACL-preserving writes, native macOS support and media/trash/archive features are not completed.
+No stable release has been published. General Synology ACL-preserving writes and native macOS support are not completed. Media previews and archive tools remain outside the current scope; recoverable trash and restore are available on explicitly configured writable shares.
 
