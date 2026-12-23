@@ -204,6 +204,10 @@ func (e *export) mkdirChild(parent *os.File, name string) error {
 	return unix.Mkdirat(int(parent.Fd()), path.Base(name), 0700)
 }
 
+func (e *export) renameNoReplace(parent *os.File, oldName, newName string) error {
+	return unix.Renameat2(int(parent.Fd()), oldName, int(parent.Fd()), newName, unix.RENAME_NOREPLACE)
+}
+
 func lockState(name string) (*os.File, error) {
 	fd, err := unix.Open(name, unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_CREAT|unix.O_RDWR, 0600)
 	if err != nil {
@@ -219,3 +223,4 @@ func lockState(name string) (*os.File, error) {
 func lockExistingState(file *os.File) error {
 	return unix.Flock(int(file.Fd()), unix.LOCK_EX|unix.LOCK_NB)
 }
+
