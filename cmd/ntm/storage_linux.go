@@ -208,6 +208,10 @@ func (e *export) renameNoReplace(parent *os.File, oldName, newName, _, _ string)
 	return unix.Renameat2(int(parent.Fd()), oldName, int(parent.Fd()), newName, unix.RENAME_NOREPLACE)
 }
 
+func (e *export) moveNoReplace(source, destination *os.File, oldName, newName, _, _ string) error {
+	return unix.Renameat2(int(source.Fd()), oldName, int(destination.Fd()), newName, unix.RENAME_NOREPLACE)
+}
+
 func lockState(name string) (*os.File, error) {
 	fd, err := unix.Open(name, unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_CREAT|unix.O_RDWR, 0600)
 	if err != nil {

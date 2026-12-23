@@ -144,7 +144,9 @@ function showLogin() {
   clearPasswordForm();
   byId("connections").hidden = true;
   byId("discovery").hidden = true;
+  byId("trash").hidden = true;
   byId("discovery-panel").hidden = true;
+  byId("trash-panel").hidden = true;
   byId("dsm-password").value = "";
   byId("dsm-otp").value = "";
   byId("dsm-account").value = "";
@@ -388,7 +390,7 @@ async function mutateSelected(panel, action) {
     if (newName === null) return;
     newName = newName.trim();
     if (!newName) { notice.textContent = "새 이름을 입력하세요."; return; }
-  } else if (!window.confirm("'" + label + "'을(를) 삭제할까요? 삭제한 항목은 복구할 수 없습니다.")) {
+  } else if (!window.confirm("'" + label + "'을(를) 휴지통으로 옮길까요? 휴지통에서 복구할 수 있습니다.")) {
     return;
   }
   const suffix = panel === source ? "source" : "target";
@@ -398,13 +400,64 @@ async function mutateSelected(panel, action) {
     const route = action === "rename" ? "/api/files/rename" : "/api/files/remove";
     const payload = {...item.selection, ...(action === "rename" ? {new_name:newName} : {})};
     await api(route, payload, undefined, {"X-NTM-Target-Identity":panel.identity});
-    notice.textContent = action === "rename" ? "이름을 바꿨습니다." : "삭제했습니다.";
+    notice.textContent = action === "rename" ? "이름을 바꿨습니다." : "휴지통으로 이동했습니다.";
     clearFileSelection(panel);
     await listFiles(panel);
   } catch (error) {
     notice.textContent = error.message;
   } finally {
     updateMutationButtons(panel, suffix);
+  }
+}
+
+function trashPane() {
+  if (writablePane(target)) return target;
+  if (writablePane(source)) return source;
+  return null;
+}
+
+async function loadTrash() {
+  const panel = trashPane();
+  const list = byId("trash-list");
+  list.replaceChildren();
+  if (!panel) {
+    byId("trash-message").textContent = "쓰기 가능한 폴더를 선택하세요.";
+    return;
+  }
+  const share = panel.share.value;
+  if (!share) {
+    byId("trash-message").textContent = "공유 폴더를 선택하세요.";
+    return;
+  }
+  try {
+    const rows = await api(pathURL("/api/trash", {node: panel.node.value, share}), undefined, undefined,
+      panel.identity ? {"X-NTM-Target-Identity": panel.identity} : {});
+    if (!Array.isArray(rows)) throw new Error("휴지통 목록을 확인할 수 없습니다.");
+    byId("trash-message").textContent = rows.length ? (shareLabel(share) + " · " + rows.length + "개") : "휴지통이 비어 있습니다.";
+    for (const row of rows) {
+      if (!row || typeof row.id !== "string" || typeof row.original_path !== "string") continue;
+      const item = document.createElement("li");
+      item.append(element("span", row.original_path));
+      const restore = element("button", "복구", "quiet");
+      restore.type = "button";
+      restore.addEventListener("click", async () => {
+        restore.disabled = true;
+        try {
+          await api("/api/files/restore", {node: panel.node.value, share, trash_id: row.id}, undefined,
+            panel.identity ? {"X-NTM-Target-Identity": panel.identity} : {});
+          byId("trash-message").textContent = "복구했습니다.";
+          await loadTrash();
+          await listFiles(panel);
+        } catch (error) {
+          byId("trash-message").textContent = error.message;
+          restore.disabled = false;
+        }
+      });
+      item.append(restore);
+      list.append(item);
+    }
+  } catch (error) {
+    byId("trash-message").textContent = error.message;
   }
 }
 
@@ -1091,6 +1144,7 @@ async function openWorkspace() {
   byId("security").hidden = false;
   byId("connections").hidden = false;
   byId("discovery").hidden = false;
+  byId("trash").hidden = false;
   byId("connected-node").textContent = "현재 서버: " + nodeLabel(data.local);
   setOptions(byId("jobs-node"), [{id:"",label:"모든 NAS"}, ...nodes.map(id => ({id,label:nodeLabel(id)}))]);
   for (const panel of [source, target]) {
@@ -1596,6 +1650,13 @@ byId("rename-source").addEventListener("click", () => void mutateSelected(source
 byId("remove-source").addEventListener("click", () => void mutateSelected(source, "remove"));
 byId("rename-target").addEventListener("click", () => void mutateSelected(target, "rename"));
 byId("remove-target").addEventListener("click", () => void mutateSelected(target, "remove"));
+byId("trash").addEventListener("click", async () => {
+  const panel = byId("trash-panel");
+  panel.hidden = !panel.hidden;
+  byId("discovery-panel").hidden = true;
+  if (!panel.hidden) await loadTrash();
+});
+byId("trash-refresh").addEventListener("click", () => void loadTrash());
 byId("sign-in").addEventListener("submit", async event => {
   event.preventDefault();
   const password = byId("password");

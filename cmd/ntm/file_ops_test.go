@@ -41,7 +41,8 @@ func TestFileOpsRenameNoReplaceAndRemove(t *testing.T) {
 	if content, err := os.ReadFile(filepath.Join(root, "new.txt")); err != nil || string(content) != "keep" {
 		t.Fatal("renamed content changed", err)
 	}
-	if _, err := e.removePath("new.txt"); err != nil {
+	removed, err := e.removePath("new.txt")
+	if err != nil || removed.TrashID == "" {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "new.txt")); !os.IsNotExist(err) {
@@ -49,6 +50,12 @@ func TestFileOpsRenameNoReplaceAndRemove(t *testing.T) {
 	}
 	if content, err := os.ReadFile(filepath.Join(root, "taken.txt")); err != nil || string(content) != "destination" {
 		t.Fatal("existing destination changed", err)
+	}
+	if _, err := e.restorePath(removed.TrashID); err != nil {
+		t.Fatal("restore failed", err)
+	}
+	if content, err := os.ReadFile(filepath.Join(root, "new.txt")); err != nil || string(content) != "keep" {
+		t.Fatal("restored content changed", err)
 	}
 }
 
