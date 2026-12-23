@@ -112,3 +112,37 @@ func TestFileOpsTrashExpiry(t *testing.T) {
 	}
 }
 
+func TestFileOpsTrashExpiryDirectory(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.Mkdir(filepath.Join(root, "old-dir"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "old-dir", "nested.txt"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("old-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
+	raw, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record trashRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.DeletedAt = time.Now().UTC().Add(-trashRetention - time.Hour)
+	raw, _ = json.Marshal(record)
+	if err := os.WriteFile(meta, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := e.listTrash(); err != nil || len(rows) != 0 {
+		t.Fatalf("expired directory trash remains: rows=%d err=%v", len(rows), err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
+		t.Fatal("expired directory trash remains")
+	}
+}
+
