@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -51,6 +52,7 @@ type export struct {
 	dir     *os.File
 	blocked map[string]bool
 	revoked atomic.Bool
+	mutationMu sync.Mutex
 }
 
 func (e *export) allowedFile(file *os.File) bool {
