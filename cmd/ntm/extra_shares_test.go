@@ -2,11 +2,97 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestMountedOnlySharesNeedNoDSMAndSurviveRestart(t *testing.T) {
+	_, cfg := offlineManagedFixture(t)
+	if cfg.Discovery != nil {
+		t.Fatal("fixture unexpectedly has DSM discovery")
+	}
+	root := filepath.Join(t.TempDir(), "photos")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sample.txt"), []byte("synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	mapping := discoveryVolume{ID: "photos", Path: root, DSMPath: "/volume1/photos"}
+	next, err := withAdditionalReadOnlyShares(cfg, []discoveryVolume{mapping}, func(string) error { return nil })
+	if err != nil || cfg.Discovery != nil || !next.Discovery.mountedOnly {
+		t.Fatal("mounted-only config is invalid or changed saved config", err)
+	}
+	for _, bad := range []discoveryConfig{
+		{mountedOnly: true, Origin: "https://example.invalid", MountedShares: []discoveryVolume{mapping}},
+		{mountedOnly: true, Volumes: []discoveryVolume{{ID: "volume", Path: root, DSMPath: "/volume1"}}},
+	} {
+		if bad.validateMetadata(cfg) == nil {
+			t.Fatal("mounted-only configuration allowed a DSM connection or whole volume")
+		}
+	}
+	n, err := openNode(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := n.mountedShareCandidates(context.Background())
+	if err != nil || len(result.Shares) != 1 || result.Shares[0].ApprovalToken == "" {
+		n.close()
+		t.Fatal(result, err)
+	}
+	if _, err := n.discovery.client.Get("https://example.invalid/"); err == nil {
+		n.close()
+		t.Fatal("mounted-only scanner made a network request")
+	}
+	mux := http.NewServeMux()
+	n.discoveryRoutes(func(pattern string, handler http.HandlerFunc) { mux.HandleFunc(pattern, handler) })
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("GET", "/api/discovery", nil))
+	var settings struct {
+		Enabled       bool              `json:"enabled"`
+		MountedShares []discoveryVolume `json:"mounted_shares"`
+	}
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &settings) != nil || settings.Enabled || len(settings.MountedShares) != 1 {
+		n.close()
+		t.Fatal("mounted-only settings do not expose the mounted share with DSM scan disabled")
+	}
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest("POST", "/api/discovery/scan", nil))
+	if response.Code != http.StatusConflict {
+		n.close()
+		t.Fatal("DSM scan was not disabled", response.Code)
+	}
+	row := result.Shares[0]
+	record, status, err := n.approveShare(row.ApprovalToken, row.DSMPath, true)
+	if err != nil || status != http.StatusOK || n.getExport(record.ID).cfg.Writable {
+		n.close()
+		t.Fatal(status, err)
+	}
+	n.close()
+	without, err := openNode(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.getExport(record.ID) != nil || without.approvedShareList()[0].State != "unavailable" {
+		without.close()
+		t.Fatal("share without its mapping remained accessible")
+	}
+	without.close()
+	restored, err := openNode(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.close()
+	meta, err := restored.localMeta(context.Background(), sourceRef{Node: cfg.NodeID, Share: record.ID, Path: "sample.txt"})
+	if err != nil || meta.SHA256 != shaHex([]byte("synthetic")) {
+		t.Fatal(meta, err)
+	}
+}
 
 func TestParseAdditionalReadOnlyShare(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "share")

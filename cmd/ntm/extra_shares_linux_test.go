@@ -76,6 +76,46 @@ func TestAdditionalMountedShareLive(t *testing.T) {
 	}
 }
 
+func TestMountedOnlyShareLive(t *testing.T) {
+	name := os.Getenv("NTM_TEST_MOUNT")
+	if name == "" || os.Getenv("NTM_TEST_EXPECT_RO") != "1" {
+		t.Skip("requires a disposable read-only mounted fixture")
+	}
+	_, cfg := offlineManagedFixture(t)
+	if cfg.Discovery != nil {
+		t.Fatal("fixture unexpectedly has DSM discovery")
+	}
+	next, err := withAdditionalReadOnlyShares(cfg, []discoveryVolume{{ID: "second", Path: name, DSMPath: "/volume2/second"}}, verifyReadOnlyMount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := openNode(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	result, err := n.mountedShareCandidates(context.Background())
+	if err != nil || len(result.Shares) != 1 || result.Shares[0].ApprovalToken == "" {
+		t.Fatal(result, err)
+	}
+	row := result.Shares[0]
+	record, status, err := n.approveShare(row.ApprovalToken, row.DSMPath, true)
+	if err != nil || status != 200 {
+		t.Fatal(status, err)
+	}
+	e := n.getExport(record.ID)
+	if e == nil || e.cfg.Writable {
+		t.Fatal("expected an approved read-only share")
+	}
+	if _, err := e.createFolder(".", "forbidden"); err == nil {
+		t.Fatal("read-only share unexpectedly allowed a folder")
+	}
+	meta, err := n.localMeta(context.Background(), sourceRef{Node: cfg.NodeID, Share: record.ID, Path: "synthetic"})
+	if err != nil || meta.SHA256 != shaHex([]byte("sample")) {
+		t.Fatal(meta, err)
+	}
+}
+
 func TestReadOnlyMountInfoFailsClosed(t *testing.T) {
 	root := "20 1 0:1 / / rw - ext4 /dev/root rw\n"
 	valid := "31 20 0:2 /actual /shares/test ro,nosuid - ext4 /dev/x rw\n"

@@ -18,12 +18,15 @@ func parseAdditionalReadOnlyShare(value string) (discoveryVolume, error) {
 // grants. The operator must supply the corresponding read-only bind mounts;
 // discovery still requires an explicit GUI approval for every share.
 func withAdditionalReadOnlyShares(cfg config, shares []discoveryVolume, verify func(string) error) (config, error) {
-	if cfg.Discovery == nil || verify == nil || len(shares) == 0 || len(shares) > 64 {
-		return cfg, errors.New("extra shares require existing discovery configuration")
+	if verify == nil || len(shares) == 0 || len(shares) > 64 {
+		return cfg, errors.New("extra shares require verified scoped mappings")
 	}
 	next := cfg
-	discovery := *cfg.Discovery
-	discovery.MountedShares = append(append([]discoveryVolume(nil), cfg.Discovery.MountedShares...), shares...)
+	discovery := discoveryConfig{mountedOnly: true}
+	if cfg.Discovery != nil {
+		discovery = *cfg.Discovery
+	}
+	discovery.MountedShares = append(append([]discoveryVolume(nil), discovery.MountedShares...), shares...)
 	next.Discovery = &discovery
 	if err := next.validate(); err != nil {
 		return cfg, err

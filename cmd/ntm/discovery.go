@@ -34,6 +34,8 @@ type discoveryConfig struct {
 	ConnectIP     string            `json:"connect_ip,omitempty"`
 	Volumes       []discoveryVolume `json:"volumes"`
 	MountedShares []discoveryVolume `json:"mounted_shares,omitempty"`
+	// Runtime-only mode for explicitly mounted shares. Never decoded from JSON.
+	mountedOnly bool
 }
 
 var dsmVolumePath = regexp.MustCompile(`^/volume[1-9][0-9]*$`)
@@ -62,8 +64,15 @@ func (c discoveryConfig) validate(node config) error {
 // Metadata validation deliberately performs no file access. An offline private
 // backup must preserve discovery configuration without touching DSM mounts.
 func (c discoveryConfig) validateMetadata(node config) error {
-	if !validOrigin(c.Origin) || c.Origin == node.Origin || len(c.Volumes)+len(c.MountedShares) == 0 || len(c.Volumes) > 16 || len(c.MountedShares) > 64 {
+	if len(c.Volumes)+len(c.MountedShares) == 0 || len(c.Volumes) > 16 || len(c.MountedShares) > 64 {
 		return errors.New("discovery requires a distinct HTTPS DSM origin and mounted volume or scoped share mappings")
+	}
+	if c.mountedOnly {
+		if c.Origin != "" || c.CAFile != "" || c.ConnectIP != "" || len(c.Volumes) != 0 {
+			return errors.New("mounted-only discovery requires scoped shares and no DSM connection")
+		}
+	} else if !validOrigin(c.Origin) || c.Origin == node.Origin {
+		return errors.New("discovery requires a distinct HTTPS DSM origin")
 	}
 	u, _ := url.Parse(c.Origin)
 	if c.ConnectIP != "" {
@@ -73,7 +82,7 @@ func (c discoveryConfig) validateMetadata(node config) error {
 			return errors.New("invalid fixed DSM connection address")
 		}
 	}
-	if runtime.GOOS == "windows" && !net.ParseIP(u.Hostname()).IsLoopback() {
+	if !c.mountedOnly && runtime.GOOS == "windows" && !net.ParseIP(u.Hostname()).IsLoopback() {
 		return errors.New("native Windows discovery requires a loopback DSM fixture")
 	}
 	if c.CAFile != "" {
@@ -155,9 +164,18 @@ type discoveryScanner struct {
 	last   time.Time
 }
 
+type noDiscoveryNetwork struct{}
+
+func (noDiscoveryNetwork) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("DSM network access is disabled")
+}
+
 func newDiscoveryScanner(c discoveryConfig, node config) (*discoveryScanner, error) {
 	if err := c.validate(node); err != nil {
 		return nil, err
+	}
+	if c.mountedOnly {
+		return &discoveryScanner{cfg: c, node: node, client: &http.Client{Transport: noDiscoveryNetwork{}}}, nil
 	}
 	settings := &tls.Config{MinVersion: tls.VersionTLS12}
 	if c.CAFile != "" {
@@ -435,10 +453,10 @@ func (n *node) discoveryRoutes(admin func(string, http.HandlerFunc)) {
 			sendJSON(w, 200, map[string]any{"enabled": false, "volumes": []discoveryVolume{}, "mounted_shares": []discoveryVolume{}})
 			return
 		}
-		sendJSON(w, 200, map[string]any{"enabled": true, "origin": n.discovery.cfg.Origin, "volumes": n.discovery.cfg.Volumes, "mounted_shares": n.discovery.cfg.MountedShares})
+		sendJSON(w, 200, map[string]any{"enabled": !n.discovery.cfg.mountedOnly, "origin": n.discovery.cfg.Origin, "volumes": n.discovery.cfg.Volumes, "mounted_shares": n.discovery.cfg.MountedShares})
 	})
 	admin("POST /api/discovery/scan", func(w http.ResponseWriter, r *http.Request) {
-		if n.discovery == nil {
+		if n.discovery == nil || n.discovery.cfg.mountedOnly {
 			fail(w, 409, "먼저 DSM 주소와 연결할 공유 또는 볼륨 경로를 설정하세요.")
 			return
 		}

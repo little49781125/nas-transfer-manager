@@ -1260,7 +1260,7 @@ byId("discovery").addEventListener("click", async () => {
     const settings = await api("/api/discovery");
     if (!active || token !== discoveryToken) return;
     discoveryEnabled = settings.enabled;
-    byId("discovery-origin").textContent = settings.enabled ? "DSM 주소 · " + settings.origin : "DSM 주소와 접근을 허용할 공유를 먼저 설정하세요.";
+    byId("discovery-origin").textContent = settings.enabled ? "DSM 주소 · " + settings.origin : (settings.mounted_shares || []).length ? "연결된 폴더" : "DSM 주소와 접근을 허용할 공유를 먼저 설정하세요.";
     const mappings = [...(settings.volumes || []).map(volume => ({...volume, scope:"볼륨"})),
       ...(settings.mounted_shares || []).map(share => ({...share, scope:"지정 공유"}))];
     byId("discovery-volumes").replaceChildren(...mappings.map(mapping => element("li", mapping.scope + " · " + mapping.dsm_path, "job-detail")));
