@@ -63,6 +63,7 @@ textarea { width: 100%; resize: vertical; border: 1px solid #c9d6dd; border-radi
 #discovery-message { padding: 0 16px 12px; }
 button { font: inherit; border-radius: 7px; cursor: pointer; padding: 8px 12px; white-space: nowrap; }
 button:disabled { opacity: .55; cursor: default; }
+button.danger { color: #a32929; }
 .primary { color: white; background: var(--accent); border: 1px solid var(--accent); font-weight: 650; }
 .quiet { color: var(--ink); background: white; border: 1px solid var(--line); }
 .breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 0 16px 9px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
@@ -143,3 +144,4 @@ progress { width: 100%; accent-color: var(--accent); height: 6px; }
   .workspace { padding-top: 22px; }
   .files { min-height: 115px; max-height: 230px; }
 }
+
