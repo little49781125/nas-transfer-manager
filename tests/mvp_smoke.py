@@ -146,7 +146,8 @@ def run_mvp(binary, demo, browser_node=None, chrome=None, screenshot=None):
                 time.sleep(1.05)  # Respect the administrator's global login throttle.
                 pairing = {"origin": origins[0], "password": secret, "chrome": str(chrome),
                            "cert": str(root / "demo-a" / "demo.pem"), "profile": str(Path(local) / "browser-pair"),
-                           "pairIdentity": identity_b}
+                           "pairIdentity": identity_b,
+                           "pairScreenshot": str(screenshot) + ".peers.png" if screenshot else None}
                 subprocess.run([str(browser_node), str(Path(__file__).with_name("mvp_browser.mjs"))],
                                input=json.dumps(pairing).encode(), check=True, timeout=60)
             else:
@@ -347,6 +348,7 @@ def run_mvp(binary, demo, browser_node=None, chrome=None, screenshot=None):
                            "cert": str(root / "demo-a" / "demo.pem"), "profile": str(Path(local) / "browser"),
                            "screenshot": str(screenshot) if screenshot else None}
                 subprocess.run([str(browser_node), str(script)], input=json.dumps(payload).encode(), check=True, timeout=60)
+                assert hash_file(root / "demo-a" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
         except BaseException:
             for log in logs:
                 if log.exists():

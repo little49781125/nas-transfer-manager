@@ -35,9 +35,21 @@ func main() {
 	initListen := flag.String("listen", "", "IP:port for -init")
 	initOrigin := flag.String("origin", "", "public HTTPS origin for -init")
 	var initExports exportFlags
+	var mountedShares []discoveryVolume
 	flag.Func("share-readonly", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, false) })
 	flag.Func("share-writable", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, true) })
+	flag.Func("extra-readonly-share", "ID|container-path|DSM-share-path; repeatable when serving", func(value string) error {
+		mapping, err := parseAdditionalReadOnlyShare(value)
+		if err != nil || len(mountedShares) >= 64 {
+			return errors.New("expected ID|container-path|DSM-share-path, at most 64 times")
+		}
+		mountedShares = append(mountedShares, mapping)
+		return nil
+	})
 	flag.Parse()
+	if len(mountedShares) != 0 && (*hash || *initDir != "" || *managedDir != "" || *backupDir != "" || *verifyArchive != "" || *discoveryManaged != "") {
+		log.Fatal("extra read-only shares are only available when serving an existing configuration")
+	}
 	trialSpecified := false
 	flag.Visit(func(item *flag.Flag) {
 		if item.Name == "enable-trial-copy" {
@@ -172,7 +184,7 @@ func main() {
 		}
 		return
 	}
-	if err := serveOptions(*settings, *trialCopy); err != nil {
+	if err := serveOptionsWithShares(*settings, *trialCopy, mountedShares); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -197,9 +209,13 @@ func serve(settings string) error {
 }
 
 func serveOptions(settings string, trialCopy bool) error {
+	return serveOptionsWithShares(settings, trialCopy, nil)
+}
+
+func serveOptionsWithShares(settings string, trialCopy bool, shares []discoveryVolume) error {
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
-	return serveWithContextOptions(stop, settings, trialCopy)
+	return serveWithContextShares(stop, settings, trialCopy, shares)
 }
 
 func serveWithContext(stop context.Context, settings string) error {
@@ -207,12 +223,22 @@ func serveWithContext(stop context.Context, settings string) error {
 }
 
 func serveWithContextOptions(stop context.Context, settings string, trialCopy bool) error {
+	return serveWithContextShares(stop, settings, trialCopy, nil)
+}
+
+func serveWithContextShares(stop context.Context, settings string, trialCopy bool, shares []discoveryVolume) error {
 	cfg, err := loadConfig(settings)
 	if err != nil {
 		return err
 	}
 	if trialCopy {
 		cfg, err = withTrialCopy(cfg, trialCopyPath)
+		if err != nil {
+			return err
+		}
+	}
+	if len(shares) != 0 {
+		cfg, err = withAdditionalReadOnlyShares(cfg, shares, verifyReadOnlyMount)
 		if err != nil {
 			return err
 		}

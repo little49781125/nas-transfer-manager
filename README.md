@@ -19,13 +19,14 @@ NAS Transfer Manager is an independent, Docker-oriented web file manager for dir
 - Per-folder destination checks with clear read-only/unavailable states before copying, uploading or creating a folder.
 - Administrator login with Argon2id, secure sessions, CSRF checks and pinned peer identities.
 - Browser upload with incremental hashing and resumable chunks; local/remote downloads with HTTP Range support.
-- Plain-text preview of the first 64 KiB of a selected file on either NAS.
 
 The core uses Go, SQLite and browser JavaScript. It does not require a DSM host agent or a Docker socket inside the application.
 
 ## Download the developer preview
 
 The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a Linux amd64 Docker image, a checksum, and English and Korean quick-start guides. To try it without a Go toolchain, verify the ZIP, extract it, and open `START-HERE.md`.
+
+This older preview still includes text preview and does not contain the current UI changes.
 
 ## Try it locally
 
@@ -48,13 +49,21 @@ cd nas-transfer-manager
 sh scripts/run-local.sh
 ```
 
+If you only have Docker Desktop and do not want to install Go, build the image and run the PowerShell launcher:
+
+```powershell
+docker build -t ntm:local-ui-trash .
+.\scripts\run-local-docker.ps1
+```
+
+It creates two fresh synthetic volumes and serves the nodes on ports `18543` and `18544`. No NAS folder is mounted.
+
 The launcher prepares two disposable nodes, certificates and example files. Open the HTTPS address printed in the terminal and use the generated **demo** password. The local demo uses a self-signed certificate; verify that you are opening the printed loopback address. Never reuse your DSM password for the demo.
 
-1. Log in. The left pane is the source; the right pane is the destination.
-2. Click a folder to open it. Select a file using its row or checkbox.
-3. Choose the other NAS and destination folder on the right.
-4. Click **여기에 복사** (“Copy here”). Watch progress below the browser panes.
-5. Pause, resume and open the completed job's verification details to inspect both checksums.
+1. Log in and choose a server and folder in each pane.
+2. Click a folder to open it. Select files or folders in either pane.
+3. Click **여기에 복사** (“Copy here”) in the other pane or drag the selection there. Watch progress below the browser panes.
+4. Pause, resume and open the completed job's verification details to inspect both checksums.
 
 Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docker and the extra considerations for actual NAS folders.
 
@@ -63,7 +72,7 @@ Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docke
 - The app sees only explicitly connected and approved folders. It cannot automatically access an unmounted host share.
 - Writable folders and private staging must pass ownership, permissions, directory identity, mount-boundary and link checks. Read-only access does not imply safe write access.
 - Synology ACLs can produce different POSIX mode views. **Do not disable the checks, remove existing ACLs, run as root or mount the whole NAS to make an error disappear.** General ACL-preserving writes remain a development task.
-- Existing destinations are refused. Automatic source deletion, recycle bin, media previews, compression and automatic rollback are not available yet.
+- Existing destinations are refused. File and folder rename and recoverable trash/restore are available only on explicitly configured writable shares. Valid trash records older than 30 days are purged when that trash is opened; ambiguous records are preserved, and automatic source deletion or rollback are not available. File previews and archive creation or extraction are outside the current scope.
 - A checksum confirms the copied contents. It does not prove the health of a storage pool or make concurrently edited source files a consistent snapshot.
 - Keep the service on a trusted network. It is an early developer preview, not an audited internet-facing file service.
 
@@ -81,3 +90,4 @@ Useful contributions include English UI/i18n, accessible file navigation, contai
 ## License
 
 Apache-2.0 for project code. Bundled and linked dependencies retain their own licenses; see [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md). This project is not affiliated with Synology.
+

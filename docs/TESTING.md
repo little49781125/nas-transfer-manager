@@ -16,10 +16,13 @@ After a local image build, the portable public-install test uses only fresh labe
 ```sh
 docker build -t ntm:local .
 python tests/compose_smoke.py --image ntm:local
+python tests/mounted_only_smoke.py --image ntm:local
 python tests/compose_pair_smoke.py --image ntm:local
 ```
 
 It checks the actual public Compose setup, non-root isolation, synthetic upload/copy, pause/restart/resume, the persisted receiver checksum, modification times and409 destination protection. The fixture is a self-copy within one Linux container; the separate two-node browser tests cover the peer workflow. These scopes must not be conflated. Cleanup checks exact project/image/volume ownership and never performs a system prune.
+
+The mounted-only test starts a separate disposable app and an explicit synthetic read-only bind mount. It checks approval without DSM discovery, write rejection, absence of access after the mount is omitted, restoration after reattaching the same mount, and fixture preservation. It requires Docker's `bind-recursive=disabled` option. It does not test a real DSM ACL or NAS.
 
 The second script prepares two independent Compose nodes on a dedicated Docker bridge. It pairs the nodes, copies in both directions, and restarts both nodes during each paused transfer. It checks independent downloads, timestamps, destination conflicts and persisted receiver receipts. In a separate copy, it stops the source after a committed chunk and checks automatic recovery at the recorded offset once the source starts again. The receiver stays running throughout that copy.
 
@@ -43,7 +46,7 @@ Python3.10+, Node.js24+ and Chrome are needed. Use absolute browser paths. On Wi
 
 Other portable scripts cover uploads, folder trees and downloads. Read their CLI usage before running. Do not run scripts from an issue against your real NAS.
 
-With Chrome enabled, `tests/download_smoke.py` also opens local and remote text previews. It checks the 64 KiB limit, literal rendering, UTF-16 with a byte-order mark, binary and empty files, clearing the contents on close, and the preview dialog at 390 pixels wide.
+For a three-node loopback browser test, run `python tests/three_node_smoke.py --ntm ./ntm --demo ./ntm-demo --browser-node /path/to/node --chrome /path/to/chrome`. With Python 3.11 or later, it starts three disposable processes, registers all six peer directions and copies both ways between nodes B and C from node A's UI at a 320px viewport. It checks the resulting files with independent SHA-256 calculations and cleans up the fixtures. It does not validate three physical NAS devices.
 
 The folder-readiness option checks an actual writable target, requests a legacy-format listing with the readiness field omitted, and confirms browsing still works while destination actions remain disabled. Other denial states use DOM-only fixtures. Separate Linux tests exercise actual permission failures and a read-only container filesystem; neither is a test of the Synology ACL enforcement module.
 

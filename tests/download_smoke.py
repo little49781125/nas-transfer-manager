@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,6 +37,27 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 "-port-a",str(ports[0]),"-port-b",str(ports[1])],timeout=20))
         configs=list(map(Path,prepared["configs"]))
         relative="nested/자료 & sample.bin"
+        if browser_node:
+            large = root / "demo-a" / "fixtures" / "large-list"
+            large.mkdir()
+            for index in range(510):
+                (large / f"item-{index:04}.txt").touch()
+            (root / "demo-a" / "fixtures" / ("long-name-" + "a" * 100 + ".txt")).touch()
+            for name in ("drag-root.txt", "drag-folder.txt", "drag-existing.txt", "drag-mouse.txt"):
+                (root / "demo-a" / "fixtures" / name).write_bytes(("synthetic source " + name).encode())
+            (root / "demo-b" / "fixtures" / "drag-reverse.txt").write_bytes(b"synthetic reverse drag")
+            (root / "demo-b" / "fixtures" / "drag-right.txt").write_bytes(b"synthetic right to left drag")
+            for name in ("drag-multi-a.txt", "drag-multi-b.txt", "right-guard.txt", "drag-mobile.txt", "right-folder.txt"):
+                (root / "demo-b" / "fixtures" / name).write_bytes(("synthetic reverse " + name).encode())
+            (root / "demo-a" / "received" / "right-guard.txt").write_bytes(b"preserve reverse destination")
+            tree = root / "demo-a" / "fixtures" / "drag-tree"
+            tree.mkdir()
+            (tree / "child.txt").write_bytes(b"synthetic folder copy")
+            (root / "demo-b" / "received" / "drag-existing.txt").write_bytes(b"preserve existing file")
+        for name, data, modified in [("sort-small.bin", b"a", 1700000000), ("sort-large.bin", b"abcd", 1700000300)]:
+            fixture = root / "demo-a" / "fixtures" / name
+            fixture.write_bytes(data)
+            os.utime(fixture, (modified, modified))
         sources=[]
         for i,node in enumerate(["demo-a","demo-b"]):
             source=root/node/"fixtures"/relative
@@ -84,25 +106,34 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 time.sleep(1.05)
                 downloads=Path(local)/"downloads"
                 downloads.mkdir()
-                fixture_root=root/"demo-b"/"fixtures"
-                (fixture_root/"preview-long.txt").write_bytes(b"<b>synthetic text</b>\n"+b"x"*65535+b"hidden tail")
-                (fixture_root/"preview-binary.log").write_bytes(b"header\0binary")
-                (fixture_root/"preview-utf16.txt").write_bytes("한글 · UTF-16".encode("utf-16"))
-                (fixture_root/"preview-empty.txt").write_bytes(b"")
                 cfg=json.loads(configs[0].read_text(encoding="utf-8"))
                 expected_text={node:(root/node/"fixtures"/f"hello-{node}.txt").read_text(encoding="utf-8") for node in ["demo-a","demo-b"]}
                 payload={"origin":api.origin,"password":prepared["password"],"cert":cfg["tls_cert"],"chrome":str(chrome),
                          "profile":str(Path(local)/"browser"),"downloadMode":True,"downloadDirectory":str(downloads),
-                         "downloadExpected":expected_text,"textPreview":True,"screenshot":str(screenshot) if screenshot else None}
+                         "downloadExpected":expected_text,"screenshot":str(screenshot) if screenshot else None}
                 subprocess.run([str(browser_node),str(Path(__file__).with_name("mvp_browser.mjs"))],
                                input=json.dumps(payload).encode(),check=True,timeout=60)
                 for node in ["demo-a","demo-b"]:
                     assert hash_file(downloads/f"hello-{node}.txt")==hash_file(root/node/"fixtures"/f"hello-{node}.txt")
+                assert hash_file(downloads/"drag-right.txt")==hash_file(root/"demo-b"/"fixtures"/"drag-right.txt")
+                assert hash_file(root / "demo-b" / "received" / "hello-demo-b.txt") == hash_file(root / "demo-b" / "fixtures" / "hello-demo-b.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-root.txt") == hash_file(root / "demo-b" / "received" / "drag-root.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-folder.txt") == hash_file(root / "demo-b" / "received" / "archive" / "drag-folder.txt")
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-mouse.txt") == hash_file(root / "demo-b" / "received" / "drag-mouse.txt")
+                assert hash_file(root / "demo-b" / "fixtures" / "drag-reverse.txt") == hash_file(root / "demo-a" / "received" / "drag-reverse.txt")
+                assert hash_file(root / "demo-b" / "fixtures" / "drag-right.txt") == hash_file(root / "demo-a" / "received" / "drag-right.txt")
+                for name in ("drag-multi-a.txt", "drag-multi-b.txt", "drag-mobile.txt"):
+                    assert hash_file(root / "demo-b" / "fixtures" / name) == hash_file(root / "demo-a" / "received" / name)
+                assert hash_file(root / "demo-b" / "fixtures" / "right-folder.txt") == hash_file(root / "demo-a" / "received" / "archive" / "right-folder.txt")
+                assert (root / "demo-a" / "received" / "right-guard.txt").read_bytes() == b"preserve reverse destination"
+                assert hash_file(root / "demo-a" / "fixtures" / "drag-tree" / "child.txt") == hash_file(root / "demo-b" / "received" / "drag-tree" / "child.txt")
+                assert (root / "demo-b" / "received" / "drag-existing.txt").read_bytes() == b"preserve existing file"
             assert [hash_file(source) for source in sources]==hashes
             summary={"local_and_remote_download":True,"downloaded_sha256":hashes,"single_range_verified":True,
                      "weak_if_range_restarts_full_response":True,"head_and_conditional_verified":True,
                      "authentication_and_path_denial":True,"unicode_attachment_filename":True,
-                     "source_unchanged":True,"browser_tested":bool(browser_node)}
+                     "source_unchanged":True,"browser_tested":bool(browser_node),
+                     "drag_copy_hashes_verified":bool(browser_node),"existing_drag_target_preserved":bool(browser_node)}
         finally:
             for process in processes:
                 stop(process)

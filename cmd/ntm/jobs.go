@@ -370,6 +370,10 @@ func (s *jobStore) list() []job {
 	defer s.mu.Unlock()
 	result := make([]job, 0, min(len(s.items), 100))
 	for _, item := range s.items {
+		// A blocked read must not keep advertising the last measured speed.
+		if time.Since(item.Updated) > 3*time.Second {
+			item.Rate = 0
+		}
 		result = append(result, item)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].Updated.After(result[j].Updated) })
@@ -607,6 +611,7 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 	}
 	start := time.Now()
 	lastProgressSave := start
+	rateStart, rateOffset := start, offset
 	for offset < meta.Size {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -626,7 +631,11 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		}
 		offset += int64(len(data))
 		now := time.Now()
-		item.Done, item.Rate = offset, float64(offset-item.ResumedAt)/max(0.001, now.Sub(start).Seconds())
+		item.Done = offset
+		if now.Sub(rateStart) >= time.Second {
+			item.Rate = float64(offset-rateOffset) / now.Sub(rateStart).Seconds()
+			rateStart, rateOffset = now, offset
+		}
 		persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
 		if err := report(*item, persist); err != nil {
 			return err

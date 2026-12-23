@@ -1,5 +1,7 @@
 # Try and install
 
+[한국어 설치 안내](INSTALLATION.ko.md)
+
 Start with synthetic files on your PC. The code is a developer preview; existing NAS installations must not be pointed at a new initializer.
 
 ## Two-node PC demo
@@ -16,7 +18,9 @@ On Windows use `scripts/run-local.ps1`; on Linux use `sh scripts/run-local.sh`. 
 
 ## Docker developer installation
 
-The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
+For a Synology NAS, first check that your model supports DSM's Container Manager package and install it through Package Center. The following steps require a terminal with permission to use Docker. Run `docker info` and `docker compose version` first; if either fails, resolve access before continuing. These commands describe a **new disposable installation**, not an update to an existing app. Synology also documents its [Container Manager project screen](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project), but the initialization command below must complete successfully before starting the app.
+
+The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. This older preview still includes text preview and does not contain the current UI changes. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
 
 ```sh
 docker build -t ntm:local .
@@ -24,7 +28,7 @@ docker build -t ntm:local .
 
 The runtime uses UID/GID61042, a read-only root filesystem, no added capabilities, no Docker socket and a private data volume. Confirm that this numeric identity does not collide with a real account or another service on your host. Container setup and app must run one at a time against the data volume.
 
-Copy `examples/node.env.example` to `examples/node.env` and replace the volume name with a unique **new** name. No password belongs in this file. Verify that the name is unused: an inspect permission/connection error is not proof of absence. Create only that new named volume:
+Copy `examples/node.env.example` to `examples/node.env` and replace the volume name with a unique **new** name, such as `ntm-preview-a`. Choose a node ID such as `preview-a`; keep the example loopback address and port when testing on the same PC. No password belongs in this file. Run `docker volume ls` and verify that the name is unused: an inspect permission/connection error is not proof of absence. Create only that new named volume:
 
 ```sh
 docker volume create --label org.ntm.purpose=developer-preview YOUR_NEW_VOLUME_NAME
@@ -51,10 +55,19 @@ Open the origin configured in `node.env`, verify the certificate and log in. The
 
 Each node needs its own ID, private data volume, HTTPS identity and reachable LAN origin. A peer's `127.0.0.1` is not the other NAS. Keep the service bound to the intended LAN IP and restricted to a trusted network. Verify routing/firewall reachability without disabling the firewall.
 
+For a **new, disposable preview** on each host, follow the Docker developer installation above independently. Use a different node ID and a new private data volume on each host. Set `NTM_ORIGIN` to that host's reachable HTTPS address and port, and `NTM_BIND_ADDRESS` to its LAN address. Do not use these initialization steps for an existing installation. Confirm the port is free and that the application is limited to a trusted network. The first browser connection uses a self-signed certificate: independently confirm its fingerprint before accepting it.
+
 In the web interface, exchange the public registration information and confirm the complete certificate fingerprints. Register each direction, then verify remote folder listing. Never exchange TLS private keys or database backups as pairing data.
 
+In the first server, open **서버 연결**, choose **연결 정보 복사**, and transfer the copied public information to a trusted device. On the second server open the same screen, choose **연결 정보 붙여넣기**, compare the full fingerprint with the first server, confirm it and choose **서버 등록**. Repeat in the other direction. The current interface is Korean. If a server shows that it cannot connect, check the correct address, certificate and network path; do not disable the firewall to make it work.
+
 Connecting a real share is an explicit deployment decision. Begin with a dedicated read-only test share and minimum UID/group access; follow [Synology notes](SYNOLOGY.md). This example intentionally mounts no host share, homes, whole volume or Docker socket.
+
+The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares; valid trash records older than 30 days are purged when opened, while ambiguous records are preserved. Use this preview only where these limitations are acceptable.
+
+For a separate new preview with explicitly mounted read-only folders, see the [read-only share walkthrough](READ_ONLY_SHARES.md). It is not an update path for an existing NAS installation.
 
 ## Updating
 
 Pause jobs, verify that no transfer is active, stop the app normally and make a consistent private backup. The product's `-backup-managed`/`-verify-backup` commands are offline tools: the original data must be stopped and the backup kept private. Preserve administrator credentials, certificates, identities, peers and job records. Initial setup is never an upgrade command. Automatic upgrade/migration/restore tooling is not part of this public preview.
+

@@ -34,12 +34,17 @@
 !/tests/copy_rate_smoke.py
 !/tests/compose_smoke.py
 !/tests/compose_pair_smoke.py
+!/tests/mounted_only_smoke.py
 !/tests/upload_smoke.py
 !/tests/tree_smoke.py
+!/tests/three_node_smoke.py
 !/tests/download_smoke.py
 !/docs/
 /docs/*
 !/docs/INSTALLATION.md
+!/docs/INSTALLATION.ko.md
+!/docs/READ_ONLY_SHARES.md
+!/docs/READ_ONLY_SHARES.ko.md
 !/docs/ARCHITECTURE.md
 !/docs/ROADMAP.md
 !/docs/TESTING.md

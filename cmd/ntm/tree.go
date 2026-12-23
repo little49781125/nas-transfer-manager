@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const maxTreeEntries = 512
@@ -361,6 +362,8 @@ func (s *jobStore) copyTree(ctx context.Context, item *job) error {
 	var base int64
 	verified := 0
 	resumedCaptured := false
+	rateStart := time.Now()
+	var rateBytes int64
 	for i := range plan.Files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -392,9 +395,23 @@ func (s *jobStore) copyTree(ctx context.Context, item *job) error {
 		if err := syncPath(s.dir); err != nil {
 			return err
 		}
+		// The first two reports describe metadata and the verified checkpoint.
+		// Neither represents bytes transferred during this run.
+		checkpointRead := false
+		var previousDone int64
 		update := func(progress job, persist bool) error {
 			plan.Files[i].Job = progress
-			item.Done, item.Rate = base+progress.Done, progress.Rate
+			item.Done = base + progress.Done
+			if !checkpointRead && !persist {
+				checkpointRead, previousDone = true, progress.Done
+			} else if checkpointRead && progress.Done >= previousDone {
+				rateBytes += progress.Done - previousDone
+				previousDone = progress.Done
+				if now := time.Now(); now.Sub(rateStart) >= time.Second {
+					item.Rate = float64(rateBytes) / now.Sub(rateStart).Seconds()
+					rateStart, rateBytes = now, 0
+				}
+			}
 			if !resumedCaptured && !persist {
 				item.ResumedAt = base + progress.ResumedAt
 				resumedCaptured = true

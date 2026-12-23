@@ -317,12 +317,13 @@ func (s *jobStore) receiveUploadChunk(ctx context.Context, id string, offset int
 	if offset != item.Done {
 		return job{}, errors.New("upload chunk is out of order")
 	}
-	started := time.Now()
 	if err := persistChunk(stage, checkpoint, data, offset); err != nil {
 		return job{}, err
 	}
 	item.Done += int64(len(data))
-	item.Rate = float64(len(data)) / max(time.Since(started).Seconds(), 0.001)
+	// Include the interval since the previous committed chunk: measuring only
+	// persistChunk reports disk speed and omits receiving data from the PC.
+	item.Rate = float64(len(data)) / max(time.Since(item.Updated).Seconds(), 0.001)
 	if err := s.saveUpload(&item); err != nil {
 		return job{}, err
 	}

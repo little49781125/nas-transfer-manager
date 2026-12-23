@@ -34,7 +34,7 @@ func trialWriterFixture(t *testing.T) (string, *os.File, *synologyTrialWriter) {
 	if err := unix.Fstat(int(fd.Fd()), &meta); err != nil {
 		t.Fatal(err)
 	}
-	policy, err := synoacl.NewPolicy(61042, []uint32{61042, 65536}, []uint32{1026}, []uint32{101})
+	policy, err := synoacl.NewPolicy(61042, []uint32{61042, 65536}, []uint32{1026}, []uint32{101, 65536})
 	if err != nil {
 		t.Fatal(err)
 	}
