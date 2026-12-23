@@ -20,6 +20,8 @@ Destination-readiness snapshots report whether the selected folder currently pas
 
 ABI reference: [public Linux4.4 header mirror](https://github.com/wellfrogliu/Synology-MT7601u/blob/90ee0df49755fac621e2dc967adcf9fea189bfe2/kernel/linux-4.4.x/include/uapi/linux/syno_acl_xattr_ds.h). This mirror is not the exact target DSM kernel or the entire proprietary enforcement module. The parser is independently implemented; ABI constants are not a claim to reproduce all ACL evaluation behavior.
 
+DSM File Station APIs are another possible approach to preserving DSM account permissions, but are not a drop-in replacement for the transfer engine. The [File Station API guide](https://global.download.synology.com/download/Document/Software/DeveloperGuide/Package/FileStation/All/enu/Synology_File_Station_API_Guide.pdf), checked 2026-12-23 UTC, documents list, permission check, upload, download and file operations. Its upload v2/v3 parameter table describes a multipart file, modification time and conflict handling, but does not specify a byte-offset resume protocol; its listed server-side checksum API is MD5. This guide alone therefore does not establish resumable uploads or independent SHA-256 on the destination. Other DSM versions or APIs may behave differently and require discovery and testing. A permission check is a point-in-time observation, not a guarantee against concurrent changes. No File Station writer is enabled by this project.
+
 ## Deployment constraints
 
 - No root/privileged container, host agent, whole-volume RW default, host network or Docker socket workaround.
