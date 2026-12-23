@@ -34,6 +34,7 @@
 !/tests/copy_rate_smoke.py
 !/tests/compose_smoke.py
 !/tests/compose_pair_smoke.py
+!/tests/mounted_only_smoke.py
 !/tests/upload_smoke.py
 !/tests/tree_smoke.py
 !/tests/three_node_smoke.py

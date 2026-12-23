@@ -16,10 +16,13 @@ After a local image build, the portable public-install test uses only fresh labe
 ```sh
 docker build -t ntm:local .
 python tests/compose_smoke.py --image ntm:local
+python tests/mounted_only_smoke.py --image ntm:local
 python tests/compose_pair_smoke.py --image ntm:local
 ```
 
 It checks the actual public Compose setup, non-root isolation, synthetic upload/copy, pause/restart/resume, the persisted receiver checksum, modification times and409 destination protection. The fixture is a self-copy within one Linux container; the separate two-node browser tests cover the peer workflow. These scopes must not be conflated. Cleanup checks exact project/image/volume ownership and never performs a system prune.
+
+The mounted-only test starts a separate disposable app and an explicit synthetic read-only bind mount. It checks approval without DSM discovery, write rejection, absence of access after the mount is omitted, restoration after reattaching the same mount, and fixture preservation. It requires Docker's `bind-recursive=disabled` option. It does not test a real DSM ACL or NAS.
 
 The second script prepares two independent Compose nodes on a dedicated Docker bridge. It pairs the nodes, copies in both directions, and restarts both nodes during each paused transfer. It checks independent downloads, timestamps, destination conflicts and persisted receiver receipts. In a separate copy, it stops the source after a committed chunk and checks automatic recovery at the recorded offset once the source starts again. The receiver stays running throughout that copy.
 
