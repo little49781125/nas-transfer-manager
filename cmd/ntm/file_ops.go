@@ -95,7 +95,7 @@ func (e *export) renamePath(filePath, newName string) (fileMutationResult, error
 	} else if !os.IsNotExist(err) {
 		return fileMutationResult{}, err
 	}
-	if err := e.renameNoReplace(parent, path.Base(filePath), newName); err != nil {
+	if err := e.renameNoReplace(parent, path.Base(filePath), newName, filePath, newPath); err != nil {
 		if os.IsExist(err) {
 			return fileMutationResult{}, os.ErrExist
 		}
