@@ -153,7 +153,7 @@ func main() {
 		return
 	}
 	if *initDir != "" || *managedDir != "" {
-		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && len(initExports) != 0 {
+		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && (len(initExports) != 0 || len(initAlternateOrigins) != 0) {
 			log.Fatal("initialization modes cannot be mixed with each other, -config, -hash-password or positional arguments; managed mode chooses its own shares")
 		}
 		info, err := os.Stdin.Stat()
