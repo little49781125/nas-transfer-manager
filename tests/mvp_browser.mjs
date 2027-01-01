@@ -1417,8 +1417,14 @@ try {
   await until(() => evaluate("[...document.querySelectorAll('#trash-list li')].some(row=>row.textContent.includes('renamed-file.txt'))"));
   await evaluate("document.querySelector('#trash-list li button').click()");
   await until(() => evaluate("![...document.querySelectorAll('#trash-list li')].some(row=>row.textContent.includes('renamed-file.txt')) && [...document.querySelectorAll('#target .row')].some(row=>row.title==='renamed-file.txt')"));
+  await evaluate("[...document.querySelectorAll('#target .row')].find(row=>row.title==='renamed-file.txt').click(); document.querySelector('#remove-target').click()");
+  await until(() => evaluate("![...document.querySelectorAll('#target .row')].some(row=>row.title==='renamed-file.txt')"));
+  await evaluate("document.querySelector('#trash').click(); window.confirm=()=> true");
+  await until(() => evaluate("[...document.querySelectorAll('#trash-list li')].some(row=>row.textContent.includes('renamed-file.txt'))"));
+  await evaluate("[...document.querySelectorAll('#trash-list li')].find(row=>row.textContent.includes('renamed-file.txt')).querySelector('button:last-child').click()");
+  await until(() => evaluate("![...document.querySelectorAll('#trash-list li')].some(row=>row.textContent.includes('renamed-file.txt'))"));
   console.log(JSON.stringify({ browser: "Chrome headless", login: true, twoPanes: true,
-    folderCreationFromUI: true, targetChangeClosesForm: true, copyFromUI: true, destinationSubfolder: "archive/gui-created", remoteFileAppeared: true, completedSHA256Visible: true, modificationTimePreservationVisible: true, reverseCopyAfterSwap: true, renameDeleteRestoreFromUI: true }));
+    folderCreationFromUI: true, targetChangeClosesForm: true, copyFromUI: true, destinationSubfolder: "archive/gui-created", remoteFileAppeared: true, completedSHA256Visible: true, modificationTimePreservationVisible: true, reverseCopyAfterSwap: true, renameDeleteRestoreFromUI: true, permanentTrashDeleteFromUI: true }));
   }
 } finally {
   if (closeBrowser) await Promise.race([closeBrowser().catch(() => {}), setTimeout(1500)]);
