@@ -71,7 +71,7 @@ When creating a dedicated Docker network, explicitly specify the subnet permitte
 
 For a second LAN path, repeat `-origin-alternate https://<second-address>:<port>` during new-node initialization, up to three additional origins. Use addresses that reach the same node and are present in its certificate; peer requests distribute round-robin and large-file chunks may run in parallel. This is not link aggregation and does not guarantee doubled throughput. Measure the actual switch, routes, NICs, CPU and disks without changing DSM routing during installation.
 
-The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares; opening trash never permanently deletes files, and safe 30-day automatic cleanup remains deferred. Use this preview only where these limitations are acceptable.
+The example does **not** automatically expose all DSM shares, and ordinary DSM ACL-preserving writes are not yet supported. Do not change a production share's ACL or grant a whole volume write access as a shortcut. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares; a user-confirmed permanent delete is available from the trash, but automatic deletion never runs. Safe 30-day automatic cleanup remains deferred. Use this preview only where these limitations are acceptable.
 
 For a separate new preview with explicitly mounted read-only folders, see the [read-only share walkthrough](READ_ONLY_SHARES.md). It is not an update path for an existing NAS installation.
 

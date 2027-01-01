@@ -453,7 +453,24 @@ async function loadTrash() {
           restore.disabled = false;
         }
       });
-      item.append(restore);
+      const purge = element("button", "완전히 삭제", "quiet");
+      purge.type = "button";
+      purge.addEventListener("click", async () => {
+        if (!window.confirm("휴지통에서 완전히 삭제합니다. 복구할 수 없습니다. 계속할까요?")) return;
+        purge.disabled = true;
+        restore.disabled = true;
+        try {
+          await api("/api/files/purge", {node: panel.node.value, share, trash_id: row.id}, undefined,
+            panel.identity ? {"X-NTM-Target-Identity": panel.identity} : {});
+          byId("trash-message").textContent = "완전히 삭제했습니다.";
+          await loadTrash();
+        } catch (error) {
+          byId("trash-message").textContent = error.message;
+          purge.disabled = false;
+          restore.disabled = false;
+        }
+      });
+      item.append(restore, purge);
       list.append(item);
     }
   } catch (error) {

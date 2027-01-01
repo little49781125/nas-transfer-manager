@@ -127,6 +127,57 @@ func TestFileOpsTrashListingNeverDeletesExpiredItems(t *testing.T) {
 	}
 }
 
+func TestFileOpsPurgeTrashRemovesOnlyVerifiedItem(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "gone.txt"), []byte("discard"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("gone.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.purgeTrash(removed.TrashID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
+		t.Fatalf("trash item remains: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".json")); !os.IsNotExist(err) {
+		t.Fatalf("trash metadata remains: %v", err)
+	}
+}
+
+func TestFileOpsPurgeTrashRejectsTamperedIdentity(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "keep.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("keep.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
+	raw, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record trashRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.ObjectID = "tampered"
+	raw, _ = json.Marshal(record)
+	if err := os.WriteFile(meta, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.purgeTrash(removed.TrashID); !errors.Is(err, errPath) {
+		t.Fatalf("purge accepted tampered record: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); err != nil {
+		t.Fatal("tampered item was removed", err)
+	}
+}
+
 func TestFileOpsTrashRejectsTamperedRecord(t *testing.T) {
 	e, root := fileOpsExport(t)
 	if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("keep"), 0600); err != nil {

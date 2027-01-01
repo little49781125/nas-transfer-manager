@@ -235,6 +235,85 @@ func (e *export) restorePath(id string) (fileMutationResult, error) {
 	return fileMutationResult{Path: record.OriginalPath, TrashID: id}, nil
 }
 
+// purgeTrash permanently removes one service-owned trash item.  It is kept
+// separate from restore and never runs automatically: the caller must make an
+// explicit, authenticated request.  Every descendant is checked before it is
+// removed so a tampered link or special file cannot turn this into an escape.
+func (e *export) purgeTrash(id string) (fileMutationResult, error) {
+	e.mutationMu.Lock()
+	defer e.mutationMu.Unlock()
+	if !e.cfg.Writable || !e.privateWriterDirectory(e.dir) || !validTrashID(id) {
+		return fileMutationResult{}, errPath
+	}
+	trash, err := e.open(trashDir, true)
+	if err != nil {
+		return fileMutationResult{}, err
+	}
+	defer trash.Close()
+	if !e.privateWriterDirectory(trash) {
+		return fileMutationResult{}, errPath
+	}
+	record, err := e.readTrashRecord(id)
+	if err != nil || record.ObjectID == "" {
+		return fileMutationResult{}, errPath
+	}
+	itemPath := trashDir + "/" + id + ".item"
+	info, err := e.root.Lstat(itemPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() {
+		return fileMutationResult{}, errPath
+	}
+	item, err := e.open(itemPath, info.IsDir())
+	if err != nil {
+		return fileMutationResult{}, err
+	}
+	objectID, idErr := directoryIdentity(item)
+	item.Close()
+	if idErr != nil || objectID != record.ObjectID {
+		return fileMutationResult{}, errPath
+	}
+	remaining := 100000
+	if err := e.removeTrashTree(itemPath, info.IsDir(), &remaining); err != nil {
+		return fileMutationResult{}, errMutationUnconfirmed
+	}
+	if err := e.root.Remove(trashDir + "/" + id + ".json"); err != nil || syncDirectory(trash) != nil {
+		return fileMutationResult{}, errMutationUnconfirmed
+	}
+	return fileMutationResult{Path: record.OriginalPath, TrashID: id}, nil
+}
+
+func (e *export) removeTrashTree(rel string, directory bool, remaining *int) error {
+	if *remaining <= 0 {
+		return errors.New("trash item is too large to remove in one request")
+	}
+	*remaining = *remaining - 1
+	info, err := e.root.Lstat(rel)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.IsDir() != directory || !info.Mode().IsRegular() && !info.IsDir() {
+		return errPath
+	}
+	if directory {
+		dir, err := e.open(rel, true)
+		if err != nil {
+			return err
+		}
+		rows, readErr := dir.ReadDir(100001)
+		dir.Close()
+		if readErr != nil && readErr != io.EOF || len(rows) > 100000 {
+			return errors.New("trash directory is too large")
+		}
+		for _, row := range rows {
+			name := row.Name()
+			if !validName(name) {
+				return errPath
+			}
+			child := rel + "/" + name
+			if err := e.removeTrashTree(child, row.IsDir(), remaining); err != nil {
+				return err
+			}
+		}
+	}
+	return e.root.Remove(rel)
+}
+
 func (e *export) listTrash() ([]trashView, error) {
 	e.mutationMu.Lock()
 	defer e.mutationMu.Unlock()
@@ -470,6 +549,64 @@ func (n *node) restoreFileHandler(w http.ResponseWriter, r *http.Request, local 
 		fail(w, http.StatusInternalServerError, "복구 결과를 확인할 수 없습니다. 목록을 새로고침하세요.")
 	default:
 		fail(w, http.StatusInternalServerError, "파일 복구에 실패했습니다. 목록을 새로고침하세요.")
+	}
+}
+
+func (n *node) purgeTrashHandler(w http.ResponseWriter, r *http.Request, local bool) {
+	var input struct {
+		Node  string `json:"node"`
+		Share string `json:"share"`
+		ID    string `json:"trash_id"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	if !ident.MatchString(input.Node) || !ident.MatchString(input.Share) || !validTrashID(input.ID) {
+		fail(w, http.StatusBadRequest, "휴지통 항목을 확인하세요.")
+		return
+	}
+	if local && input.Node != n.cfg.NodeID {
+		fail(w, http.StatusBadRequest, "요청한 대상 서버가 다릅니다.")
+		return
+	}
+	pin := ""
+	if !local {
+		pin = r.Header.Get("X-NTM-Target-Identity")
+		if !n.matchesExpectedNode(input.Node, pin) {
+			fail(w, http.StatusConflict, publicJobError(errPeerIdentity))
+			return
+		}
+	}
+	if !local && input.Node != n.cfg.NodeID {
+		response, err := n.requestPinned(r.Context(), input.Node, http.MethodPost, "/peer/files/purge", input, nil, pin)
+		if err != nil {
+			fail(w, http.StatusBadGateway, "원격 영구 삭제 결과를 확인하세요. 자동 재시도하지 않았습니다.")
+			return
+		}
+		defer response.Body.Close()
+		var result fileMutationResult
+		if response.StatusCode != http.StatusOK || parseJSON(io.LimitReader(response.Body, 2048), &result) != nil {
+			fail(w, http.StatusBadGateway, "원격 영구 삭제 결과를 확인하세요. 자동 재시도하지 않았습니다.")
+			return
+		}
+		sendJSON(w, http.StatusOK, result)
+		return
+	}
+	e := n.getExport(input.Share)
+	if e == nil || !e.cfg.Writable {
+		fail(w, http.StatusForbidden, "쓰기 가능한 공유를 선택하세요.")
+		return
+	}
+	result, err := e.purgeTrash(input.ID)
+	switch {
+	case err == nil:
+		sendJSON(w, http.StatusOK, result)
+	case errors.Is(err, errPath):
+		fail(w, http.StatusForbidden, "휴지통 항목을 확인할 수 없습니다.")
+	case errors.Is(err, errMutationUnconfirmed):
+		fail(w, http.StatusInternalServerError, "영구 삭제 결과를 확인할 수 없습니다. 휴지통을 새로고침하세요.")
+	default:
+		fail(w, http.StatusInternalServerError, "영구 삭제에 실패했습니다. 휴지통을 새로고침하세요.")
 	}
 }
 
