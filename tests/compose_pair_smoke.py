@@ -127,7 +127,7 @@ def run(image, disconnect_network=False):
                     assert row['Config']['User'] == '61042:61042'
                     hc = row['HostConfig']
                     assert hc['ReadonlyRootfs'] and hc['CapDrop'] == ['ALL'] and hc['SecurityOpt'] == ['no-new-privileges:true']
-                    assert hc['Memory'] == hc['MemorySwap'] == 256 << 20 and not hc['Privileged']
+                    assert hc['Memory'] == hc['MemorySwap'] == 1 << 30 and not hc['Privileged']
                     assert len(row['Mounts']) == 1 and row['Mounts'][0]['Type'] == 'volume'
                     assert row['Mounts'][0]['Name'] == node['volume'] and row['Mounts'][0]['Destination'] == '/data'
                     networks = set(row['NetworkSettings']['Networks'])

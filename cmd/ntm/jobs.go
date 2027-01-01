@@ -719,6 +719,12 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		parallel := s.node.transferParallelism(ref.Node)
 		remaining := meta.Size - offset
 		batch := s.node.rangeBatchChunks(ref.Node, remaining)
+		// A rate-limited job intentionally keeps a small durable boundary so a
+		// pause or shutdown can observe progress before a large wire read
+		// finishes. Unrestricted jobs use the size-scaled range above.
+		if item.Spec.MaxBytesPerSecond > 0 {
+			batch = 1
+		}
 		count := min(parallel*batch, int((remaining+chunkSize-1)/chunkSize))
 		for index := 0; index < count; index++ {
 			if err := waitCopyPayload(ctx, min(chunkSize, remaining-int64(index)*chunkSize)); err != nil {
