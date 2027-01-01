@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -179,6 +180,37 @@ func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testi
 	}
 	if got := n.transferParallelism(n.cfg.NodeID); got != 1 {
 		t.Fatalf("local path count = %d, want 1", got)
+	}
+}
+
+func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	var alternateCalls atomic.Int32
+	secondary := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		alternateCalls.Add(1)
+		b.handler().ServeHTTP(w, r)
+	}))
+	secondary.TLS = b.tls
+	secondary.StartTLS()
+	t.Cleanup(secondary.Close)
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{primary.URL, secondary.URL}
+	a.peerMu.Unlock()
+	for range 6 {
+		var identity nodeIdentity
+		if err := a.peerJSON(context.Background(), b.cfg.NodeID, "GET", "/peer/identity", nil, &identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := alternateCalls.Load(); got != 3 {
+		t.Fatalf("alternate origin request count = %d, want 3", got)
 	}
 }
 
