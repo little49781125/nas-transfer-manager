@@ -29,6 +29,17 @@ func TestTreeManifestAllowsLargeAggregateButNotLargeFile(t *testing.T) {
 	}
 }
 
+func TestTreeManifestRejectsAggregateBeyondSafeInteger(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	m := treeManifest{Directories: []treeDirectory{{Path: ".", Version: digest}}, Files: []treeFile{
+		{Path: "a", Version: digest, Size: maxFileSize},
+		{Path: "b", Version: digest, Size: 1},
+	}, Size: maxTreeBytes}
+	if err := validateTreeManifest(m); !errors.Is(err, errTreeBytes) {
+		t.Fatalf("unsafe aggregate accepted: %v", err)
+	}
+}
+
 func treeFixture(t *testing.T) (*node, job) {
 	t.Helper()
 	n, _ := connectionNode(t, "tree-node")
