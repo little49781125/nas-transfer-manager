@@ -127,6 +127,61 @@ func TestFileOpsTrashListingNeverDeletesExpiredItems(t *testing.T) {
 	}
 }
 
+func TestFileOpsCleanupExpiredTrashRemovesOnlyVerifiedItems(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "expired.txt"), []byte("discard"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("expired.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
+	raw, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record trashRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.DeletedAt = time.Now().UTC().Add(-trashRetention - time.Hour)
+	raw, err = json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meta, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.cleanupExpiredTrash(time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
+		t.Fatalf("expired item remains: %v", err)
+	}
+	if _, err := os.Stat(meta); !os.IsNotExist(err) {
+		t.Fatalf("expired metadata remains: %v", err)
+	}
+}
+
+func TestFileOpsCleanupExpiredTrashPreservesMalformedRecord(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.Mkdir(filepath.Join(root, trashDir), 0700); err != nil {
+		t.Fatal(err)
+	}
+	const id = "0123456789abcdef0123456789abcdef"
+	meta := filepath.Join(root, trashDir, id+".json")
+	if err := os.WriteFile(meta, []byte(`{"id":"`+id+`","deleted_at":"not-a-time"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.cleanupExpiredTrash(time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(meta); err != nil {
+		t.Fatalf("malformed record was removed: %v", err)
+	}
+}
+
 func TestFileOpsPurgeTrashRemovesOnlyVerifiedItem(t *testing.T) {
 	e, root := fileOpsExport(t)
 	if err := os.WriteFile(filepath.Join(root, "gone.txt"), []byte("discard"), 0600); err != nil {
