@@ -15,10 +15,11 @@ import (
 )
 
 const maxTreeEntries = 512
+const maxTreeBytes int64 = 1<<53 - 1
 const treePlanPrefix = "folder-plan/"
 
 var errTreeEntries = errors.New("선택한 폴더 자체와 안의 파일·폴더를 합쳐 복사 한도인 512개 항목을 넘습니다. 더 작은 폴더를 선택하세요.")
-var errTreeBytes = errors.New("선택한 폴더는 복사 한도인 64 GiB를 넘습니다. 더 작은 폴더를 선택하세요.")
+var errTreeBytes = errors.New("폴더 크기를 안전하게 처리할 수 없습니다. 더 작은 폴더를 선택하세요.")
 
 type treeDirectory struct {
 	Path    string `json:"path"`
@@ -66,7 +67,7 @@ func validateTreeManifest(m treeManifest) error {
 	if len(m.Directories)+len(m.Files) > maxTreeEntries {
 		return errTreeEntries
 	}
-	if m.Size > maxFileSize {
+	if m.Size > maxTreeBytes {
 		return errTreeBytes
 	}
 	if len(m.Directories) == 0 || m.Files == nil || m.Directories[0].Path != "." || m.Size < 0 {
@@ -90,10 +91,10 @@ func validateTreeManifest(m treeManifest) error {
 		}
 		seen[f.Path] = true
 		pathBytes += len(f.Path)
-		size += f.Size
-		if size > maxFileSize {
+		if f.Size > maxTreeBytes-size {
 			return errTreeBytes
 		}
+		size += f.Size
 	}
 	if size != m.Size || pathBytes > 128<<10 {
 		return errors.New("folder manifest exceeds limits or has inconsistent size")
@@ -153,12 +154,15 @@ func (n *node) localTree(ctx context.Context, ref sourceRef) (treeManifest, erro
 					return treeManifest{}, errSourceChanged
 				}
 				m.Files = append(m.Files, treeFile{Path: child, Version: shaHex([]byte(version)), Size: size})
+				if size > maxTreeBytes-m.Size {
+					return treeManifest{}, errTreeBytes
+				}
 				m.Size += size
 			}
 			if len(m.Directories)+len(m.Files)+len(pending) > maxTreeEntries {
 				return treeManifest{}, errTreeEntries
 			}
-			if m.Size > maxFileSize {
+			if m.Size > maxTreeBytes {
 				return treeManifest{}, errTreeBytes
 			}
 		}

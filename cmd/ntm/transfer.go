@@ -21,7 +21,9 @@ const chunkSize int64 = 1 << 20
 // large as 1 GiB, but jobs derive the actual batch size from their configured
 // RAM budget and number of paths so the total in-flight payload stays bounded.
 const maxRangeChunks = 1024
-const maxFileSize int64 = 64 << 30
+
+// Largest integer exactly representable by browser JavaScript; not a storage quota.
+const maxFileSize int64 = 1<<53 - 1
 
 var errRangeUnsupported = errors.New("peer does not support range batches")
 

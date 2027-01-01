@@ -1946,7 +1946,7 @@ byId("upload-form").addEventListener("submit", async event => {
   event.preventDefault();
   if (!active || uploadPending || byId("upload-start").disabled) return;
   const file = byId("upload-file").files[0];
-  if (!file || !Number.isSafeInteger(file.size) || file.size > 64 * 1024 ** 3) { byId("upload-status").textContent = "파일 크기는 최대 64 GB입니다."; return; }
+  if (!file || !Number.isSafeInteger(file.size)) { byId("upload-status").textContent = "파일 크기를 확인할 수 없습니다."; return; }
   const chosenPane = byId("upload-pane").value === "source" ? source : target;
   const destination = {node:chosenPane.node.value,share:chosenPane.share.value,path:chosenPane.path,
     name:byId("upload-rename").checked ? byId("upload-name").value : file.name,receiverIdentity:chosenPane.identity};

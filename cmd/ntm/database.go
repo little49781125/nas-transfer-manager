@@ -153,11 +153,18 @@ func openJobDatabase(dir string) (*sql.DB, error) {
 
 func (s *jobStore) decodeSaved(id string, raw []byte) (job, error) {
 	var item job
-	if len(raw) > 64<<10 || parseJSON(bytes.NewReader(raw), &item) != nil ||
-		item.Spec.ID != id || !savedSpec(item.Spec, s.node.cfg.NodeID) ||
+	if len(raw) > 64<<10 || parseJSON(bytes.NewReader(raw), &item) != nil {
+		return job{}, errors.New("invalid saved job")
+	}
+	limit := maxFileSize
+	// Folder progress records store the aggregate size, not one file's size.
+	if item.Spec.Directory {
+		limit = maxTreeBytes
+	}
+	if item.Spec.ID != id || !savedSpec(item.Spec, s.node.cfg.NodeID) ||
 		item.SourceIdentity != "" && !hexDigest(item.SourceIdentity) ||
 		item.Spec.ExpectedSourceIdentity != "" && item.Spec.Source.Node != s.node.cfg.NodeID && item.Spec.ExpectedSourceIdentity != item.SourceIdentity ||
-		item.Meta.Version != "" && (item.Meta.Size < 0 || item.Meta.Size > maxFileSize ||
+		item.Meta.Version != "" && (item.Meta.Size < 0 || item.Meta.Size > limit ||
 			!hexDigest(item.Meta.Version) || !hexDigest(item.Meta.SHA256)) {
 		return job{}, errors.New("invalid saved job")
 	}
