@@ -43,5 +43,16 @@ or any user NAS data.
 - Write remained rejected and fixtures were preserved
 - Owned Docker resources cleaned: yes
 
+## LAN path failover revision
+
+The range reader now retries one failed idempotent range request on the next
+advertised private origin and places the failed origin on a short cooldown.
+Mutations are not retried. The fallback unit test passed, and the latest
+two-node Compose run `458e6b70ac6d` passed the bidirectional,
+pause/resume, network-detach recovery and SHA-256 checks above.
+
+- Latest image ID: `sha256:1bb4d169d143ae4291c383814ab31b1801a301729bc1a30da0335ba7bb52eea0`
+- Latest image tar SHA-256: `1531F54224D399E1DA39935A1A908BFBFE3D5E9667423B9C5D76F50982E291A2`
+
 These results validate the local Docker implementation only. They do not prove
 arbitrary DSM ACL behavior, all-share discovery, or NAS HDD/multi-NIC speed.
