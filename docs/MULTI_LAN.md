@@ -40,6 +40,15 @@ the real result with synthetic files and record switch counters, both NAS NIC
 counters, CPU, disk throughput and the aggregate transfer rate. Do not change
 DSM routing, bonding or firewall defaults as part of this feature.
 
+## Speed target
+
+For a large synthetic file, the engineering target is **at least 1.5x the
+single-path throughput**, with **2x as the upper goal** when both links, the
+switch and the disks have spare capacity. This is a target, not a guarantee.
+Report the median of three single-path and three two-path runs with the same
+file, destination and rate limit. A result below the target is a performance
+finding, not permission to weaken integrity checks or change DSM networking.
+
 If one advertised path cannot connect during a read-only chunk request, that
 path is put on a short cooldown and the next internal path is tried. The
 transfer continues with the remaining path instead of repeatedly waiting on a

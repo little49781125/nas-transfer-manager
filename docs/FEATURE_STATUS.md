@@ -23,7 +23,7 @@ This page separates implemented behavior from evidence that is still local-only.
 | Delete, trash, restore and confirmed permanent deletion | Implemented, conditional | `.ntm-trash`, writable approval required; automatic cleanup is still disabled |
 | Mobile layout | Implemented, locally verified | 320/390px layouts |
 | Simple Korean UI | Implemented, locally verified | Uses NAS/share-folder wording and minimal controls |
-| Multiple LAN paths | Conditional, locally verified | Alternate HTTPS origins are selected round-robin, failed read paths cool down and chunks continue on remaining paths; no SMB bonding or 2 Gbps guarantee |
+| Multiple LAN paths | Conditional, locally verified | Alternate HTTPS origins are selected round-robin, failed read paths cool down and chunks continue on remaining paths; target is 1.5–2x on large files, but physical throughput is unmeasured |
 
 ## Not yet proven as an operational feature
 
