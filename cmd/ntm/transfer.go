@@ -245,15 +245,38 @@ func committedBytes(ctx context.Context, checkpoint, stage *os.File, size int64)
 }
 
 func persistChunk(stage, checkpoint *os.File, data []byte, offset int64) error {
-	if _, err := stage.WriteAt(data, offset); err != nil {
-		return err
+	return persistChunks(stage, checkpoint, [][]byte{data}, offset)
+}
+
+// persistChunks commits a fetched contiguous batch without syncing once per
+// chunk. The stage is synced before checkpoint hashes are written, so a crash
+// between those two syncs can only leave extra stage bytes that the old
+// checkpoint will ignore on resume; it can never make an uncommitted hash
+// describe non-durable data.
+func persistChunks(stage, checkpoint *os.File, chunks [][]byte, offset int64) error {
+	if len(chunks) == 0 || offset < 0 || offset%chunkSize != 0 {
+		return errors.New("invalid transfer chunk batch")
+	}
+	current := offset
+	for _, data := range chunks {
+		if len(data) == 0 || int64(len(data)) > chunkSize {
+			return errors.New("invalid transfer chunk length")
+		}
+		if _, err := stage.WriteAt(data, current); err != nil {
+			return err
+		}
+		current += int64(len(data))
 	}
 	if err := stage.Sync(); err != nil {
 		return err
 	}
-	hash := sha256.Sum256(data)
-	if _, err := checkpoint.WriteAt(hash[:], offset/chunkSize*sha256.Size); err != nil {
-		return err
+	current = offset
+	for _, data := range chunks {
+		hash := sha256.Sum256(data)
+		if _, err := checkpoint.WriteAt(hash[:], current/chunkSize*sha256.Size); err != nil {
+			return err
+		}
+		current += int64(len(data))
 	}
 	return checkpoint.Sync()
 }

@@ -174,6 +174,38 @@ func TestDurableChunkCheckpointRejectsDamage(t *testing.T) {
 	}
 }
 
+func TestDurableChunkBatchCheckpointResumesAtBatchBoundary(t *testing.T) {
+	root := t.TempDir()
+	stage, err := os.Create(filepath.Join(root, "stage"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stage.Close()
+	checkpoint, err := os.Create(filepath.Join(root, "chunks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer checkpoint.Close()
+	first := make([]byte, chunkSize)
+	first[11] = 1
+	second := make([]byte, chunkSize)
+	second[22] = 2
+	if err := persistChunks(stage, checkpoint, [][]byte{first, second}, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := committedBytes(context.Background(), checkpoint, stage, 3*chunkSize)
+	if err != nil || got != 2*chunkSize {
+		t.Fatalf("batch was not committed as two chunks: %d, %v", got, err)
+	}
+	if _, err := stage.Stat(); err != nil {
+		t.Fatal(err)
+	}
+	// A later partial checkpoint is not accepted as a committed third chunk.
+	if _, err := committedBytes(context.Background(), checkpoint, stage, 3*chunkSize+1); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSubfolderPublicationProtectsExistingNamesAndRejectsReplacement(t *testing.T) {
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {

@@ -680,10 +680,10 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		if err != nil {
 			return err
 		}
+		if err := persistChunks(stage, checkpoint, chunks, offset); err != nil {
+			return err
+		}
 		for _, data := range chunks {
-			if err := persistChunk(stage, checkpoint, data, offset); err != nil {
-				return err
-			}
 			offset += int64(len(data))
 			now := time.Now()
 			item.Done = offset

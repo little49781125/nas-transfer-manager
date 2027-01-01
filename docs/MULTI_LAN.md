@@ -63,6 +63,18 @@ two-path synthetic read measurement is recorded in
 verified SHA-256 but did not reach the 1.5x target. The higher fan-out change
 still needs a fresh same-file benchmark before any performance claim is made.
 
+The receiver does not choose a second interface after a request arrives. Each
+request is sent to the destination address selected by the sender, and the
+receiver's HTTPS listener accepts both bound addresses. Therefore the expected
+pattern is two destination addresses on the receiver, not a separate
+"receive worker". If DSM shows traffic on only one receiver NIC, first compare
+the actual destination IP and switch/NAS counters; a route, Docker port bind,
+switch hash, or stale peer registration may be selecting one path. The app must
+not claim two-path use from sender counters alone. A path is considered active
+only when its destination-origin request succeeds and the receiver observes
+that interface; otherwise it is treated as unavailable and the transfer keeps
+the integrity checks on the remaining path.
+
 ## Speed target
 
 For a large synthetic file on the two-LAN target, the engineering target is **at least 1.5x the
