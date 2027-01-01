@@ -2,7 +2,7 @@
 
 **두 NAS의 폴더를 한 화면에서 열고, 파일을 선택해 안전하게 복사하세요.**
 
-[English](README.md) · [설치](docs/INSTALLATION.ko.md) · [개발 계획](docs/ROADMAP.md) · [기여하기](CONTRIBUTING.md)
+[English](README.md) · [기능 상태](docs/FEATURE_STATUS.ko.md) · [설치](docs/INSTALLATION.ko.md) · [개발 계획](docs/ROADMAP.md) · [기여하기](CONTRIBUTING.md)
 
 같은 웹앱을 두 NAS에 설치하는 파일 관리자입니다. 어느 NAS에 접속해도 양쪽 폴더를 탐색하고 복사를 시작할 수 있습니다. 파일 데이터는 NAS끼리 직접 주고받습니다.
 

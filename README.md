@@ -2,7 +2,7 @@
 
 **Browse two NAS devices side by side. Copy directly. Resume safely. Verify every file.**
 
-[한국어](README.ko.md) · [Try the demo](#try-it-locally) · [Installation](docs/INSTALLATION.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
+[한국어](README.ko.md) · [Feature status](docs/FEATURE_STATUS.md) · [Try the demo](#try-it-locally) · [Installation](docs/INSTALLATION.md) · [Contribute](CONTRIBUTING.md) · [Roadmap](docs/ROADMAP.md)
 
 NAS Transfer Manager is an independent, Docker-oriented web file manager for direct NAS-to-NAS copying. The same application runs on both devices: either web interface can browse the connected folders and control transfers.
 
