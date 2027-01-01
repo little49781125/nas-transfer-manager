@@ -216,15 +216,18 @@ func (n *node) sourceIdentity(id string) string {
 	if !ok || n.peerDraining[id] {
 		return ""
 	}
-	return endpointIdentity(info.ID, info.Origin, info.Fingerprint)
+	return endpointIdentity(info.ID, info.Origin, info.AlternateOrigins, info.Fingerprint)
 }
 
-func endpointIdentity(id, origin, fingerprint string) string {
-	return shaHex([]byte("ntm-source-v1\n" + id + "\n" + origin + "\n" + fingerprint))
+func endpointIdentity(id, origin string, alternate []string, fingerprint string) string {
+	if len(alternate) == 0 {
+		return shaHex([]byte("ntm-source-v1\n" + id + "\n" + origin + "\n" + fingerprint))
+	}
+	return shaHex([]byte("ntm-source-v2\n" + id + "\n" + origin + "\n" + strings.Join(alternate, "\n") + "\n" + fingerprint))
 }
 func (n *node) uploadTargetIdentity(id string) string {
 	if id == n.cfg.NodeID {
-		return endpointIdentity(n.identity.ID, n.identity.Origin, n.identity.Fingerprint)
+		return endpointIdentity(n.identity.ID, n.identity.Origin, n.identity.AlternateOrigins, n.identity.Fingerprint)
 	}
 	return n.sourceIdentity(id)
 }

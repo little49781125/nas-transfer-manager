@@ -236,7 +236,7 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		client = nil
 	}
 	info := n.peerInfo[peer]
-	identityMismatch := expectedIdentity != "" && expectedIdentity != endpointIdentity(info.ID, info.Origin, info.Fingerprint)
+	identityMismatch := expectedIdentity != "" && expectedIdentity != endpointIdentity(info.ID, info.Origin, info.AlternateOrigins, info.Fingerprint)
 	if identityMismatch {
 		client = nil
 	}
