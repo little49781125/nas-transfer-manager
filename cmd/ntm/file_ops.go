@@ -242,12 +242,6 @@ func (e *export) restorePath(id string) (fileMutationResult, error) {
 func (e *export) purgeTrash(id string) (fileMutationResult, error) {
 	e.mutationMu.Lock()
 	defer e.mutationMu.Unlock()
-	return e.purgeTrashLocked(id, time.Time{})
-}
-
-// A nonzero cutoff requires the record to remain expired under the same lock
-// as removal. Explicit user-requested deletion passes a zero cutoff.
-func (e *export) purgeTrashLocked(id string, cutoff time.Time) (fileMutationResult, error) {
 	if !e.cfg.Writable || !e.privateWriterDirectory(e.dir) || !validTrashID(id) {
 		return fileMutationResult{}, errPath
 	}
@@ -260,7 +254,7 @@ func (e *export) purgeTrashLocked(id string, cutoff time.Time) (fileMutationResu
 		return fileMutationResult{}, errPath
 	}
 	record, err := e.readTrashRecord(id)
-	if err != nil || record.ObjectID == "" || !cutoff.IsZero() && record.DeletedAt.After(cutoff) {
+	if err != nil || record.ObjectID == "" {
 		return fileMutationResult{}, errPath
 	}
 	itemPath := trashDir + "/" + id + ".item"
@@ -369,60 +363,6 @@ func (e *export) listTrash() ([]trashView, error) {
 		result = append(result, trashView{ID: id, OriginalPath: record.OriginalPath, DeletedAt: record.DeletedAt})
 	}
 	return result, nil
-}
-
-// cleanupExpiredTrash removes only service-owned items whose recovery record is
-// valid, whose object identity still matches, and whose age is at least the
-// configured retention period. Malformed or changed items are deliberately
-// left in place for inspection instead of being guessed at or deleted.
-func (e *export) cleanupExpiredTrash(now time.Time) error {
-	if !e.cfg.Writable || !e.privateWriterDirectory(e.dir) {
-		return errPath
-	}
-	e.mutationMu.Lock()
-	dir, err := e.open(trashDir, true)
-	if os.IsNotExist(err) {
-		e.mutationMu.Unlock()
-		return nil
-	}
-	if err != nil {
-		e.mutationMu.Unlock()
-		return err
-	}
-	if !e.privateWriterDirectory(dir) {
-		dir.Close()
-		e.mutationMu.Unlock()
-		return errPath
-	}
-	rows, readErr := dir.ReadDir(2001)
-	dir.Close()
-	e.mutationMu.Unlock()
-	if readErr != nil && readErr != io.EOF || len(rows) > 2000 {
-		return errors.New("trash listing exceeds the supported limit")
-	}
-	cutoff := now.Add(-trashRetention)
-	for _, row := range rows {
-		if row.IsDir() || !strings.HasSuffix(row.Name(), ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(row.Name(), ".json")
-		record, err := e.readTrashRecord(id)
-		if err != nil || record.DeletedAt.After(cutoff) {
-			// Unknown or malformed records are never candidates for automatic
-			// deletion. They remain available for manual recovery/inspection.
-			continue
-		}
-		// purgeTrash repeats the identity, type and path checks while holding
-		// the mutation lock, so a concurrent restore or tamper cannot turn this
-		// maintenance pass into an unsafe recursive delete.
-		e.mutationMu.Lock()
-		_, err = e.purgeTrashLocked(id, cutoff)
-		e.mutationMu.Unlock()
-		if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return nil
 }
 
 func (e *export) renamePath(filePath, newName string) (fileMutationResult, error) {
