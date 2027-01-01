@@ -1406,7 +1406,8 @@ async function loadConnectionSettings() {
       const details = element("details", "", "peer-details");
       const summary = element("summary", "연결 정보");
       summary.setAttribute("aria-label", peer.id + " 연결 정보");
-      details.append(summary, element("p", peer.origin, "job-detail"), element("p", "확인값 " + peer.fingerprint, "job-detail peer-fingerprint"));
+      const origins = [peer.origin, ...(Array.isArray(peer.alternate_origins) ? peer.alternate_origins : [])];
+      details.append(summary, ...origins.map((origin, index) => element("p", (index ? "추가 주소 · " : "기본 주소 · ") + origin, "job-detail")), element("p", "확인값 " + peer.fingerprint, "job-detail peer-fingerprint"));
       row.append(details);
       if (peer.removable) {
         const remove = element("button", "등록 해제", "quiet remove-peer");
