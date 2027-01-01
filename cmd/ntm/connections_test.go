@@ -177,6 +177,12 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 		}
 	}
 	if runtime.GOOS != "windows" {
+		if err := validateAlternateOrigins("https://192.168.0.153:18543", []string{"https://192.168.0.152:18543"}); err != nil {
+			t.Fatal("remu private alternate origin rejected:", err)
+		}
+		if err := validateAlternateOrigins("https://192.168.0.237:18543", []string{"https://192.168.0.238:18543"}); err != nil {
+			t.Fatal("ramu private alternate origin rejected:", err)
+		}
 		if err := validateAlternateOrigins("https://192.168.0.154:18543", []string{"https://10.0.0.154:18543", "https://172.16.0.154:18543"}); err != nil {
 			t.Fatal("private alternate origins rejected:", err)
 		}
