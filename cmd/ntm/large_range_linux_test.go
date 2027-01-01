@@ -1,0 +1,34 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// This checks range addressing only. It does not hash or transfer the whole
+// sparse file and is not a large-file throughput or resume test.
+func TestReadRangeBeyond64GiB(t *testing.T) {
+	n, _ := connectionNode(t, "large-range")
+	name := filepath.Join(n.getExport("files").cfg.Path, "sparse.bin")
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const offset int64 = 64 << 30
+	payload := []byte("synthetic range")
+	if _, err := f.WriteAt(payload, offset); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	version, _, err := fileVersion(f)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := n.localRange(sourceRef{Node: n.cfg.NodeID, Share: "files", Path: "sparse.bin"}, shaHex([]byte(version)), offset, 1)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("range mismatch: %v", err)
+	}
+}
