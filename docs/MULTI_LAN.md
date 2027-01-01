@@ -1,0 +1,50 @@
+# Internal multi-LAN transfer
+
+NAS Transfer Manager can use up to three additional **private IP** HTTPS
+origins for large-file chunk requests. It is application-level striping. It is
+not SMB Multichannel, link aggregation, policy-routing setup, or a promise of
+2 Gbps.
+
+## Addresses for the current pair
+
+Use these values only after checking that the addresses are assigned to the
+same NAS and that TCP port `18543` is reachable on both paths:
+
+```env
+# remu
+NTM_ORIGIN=https://192.168.0.153:18543
+NTM_ORIGIN_ALTERNATES=https://192.168.0.152:18543
+
+# ramu
+NTM_ORIGIN=https://192.168.0.237:18543
+NTM_ORIGIN_ALTERNATES=https://192.168.0.238:18543
+```
+
+The values belong in a new-node setup file. Do not put passwords or private
+keys in that file.
+
+## Important certificate rule
+
+Every alternate address must be present in that node's HTTPS certificate SAN.
+The application rejects an address that is missing from the certificate or
+that is not a private/local IP. An existing installation cannot safely gain a
+new address by editing only the JSON: changing the certificate changes the
+node identity and can invalidate registered peers. Back up and re-pair as a
+separate maintenance task if a certificate rotation is required.
+
+## What is measured
+
+The sender opens a bounded number of independent chunk requests and selects
+registered origins round-robin. A single origin remains the default. Measure
+the real result with synthetic files and record switch counters, both NAS NIC
+counters, CPU, disk throughput and the aggregate transfer rate. Do not change
+DSM routing, bonding or firewall defaults as part of this feature.
+
+## Acceptance limits
+
+- One internal path must work before enabling the second.
+- A failed alternate path must stop or resume safely; it must never publish a
+  partial file as complete.
+- The full receiver SHA-256 and existing-target protection remain mandatory.
+- No user share, ACL, DSM setting or existing container is changed by the
+  application-level setting.
