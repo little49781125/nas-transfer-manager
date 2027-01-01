@@ -181,6 +181,20 @@ func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testi
 	}
 }
 
+func TestEndpointIdentityPreservesLegacySinglePathAndPinsAlternates(t *testing.T) {
+	legacy := endpointIdentity("node", "https://127.0.0.1:8443", nil, strings.Repeat("a", 64))
+	if legacy != shaHex([]byte("ntm-source-v1\nnode\nhttps://127.0.0.1:8443\n"+strings.Repeat("a", 64))) {
+		t.Fatal("single-path identity changed compatibility format")
+	}
+	withAlternate := endpointIdentity("node", "https://127.0.0.1:8443", []string{"https://127.0.0.2:8443"}, strings.Repeat("a", 64))
+	if withAlternate == legacy {
+		t.Fatal("alternate path was not pinned into identity")
+	}
+	if withAlternate == endpointIdentity("node", "https://127.0.0.1:8443", []string{"https://127.0.0.3:8443"}, strings.Repeat("a", 64)) {
+		t.Fatal("different alternate path reused identity")
+	}
+}
+
 func TestMislabelledPeerCannotAccessShares(t *testing.T) {
 	a, _ := connectionNode(t, "node-a")
 	b, _ := connectionNode(t, "node-b")
