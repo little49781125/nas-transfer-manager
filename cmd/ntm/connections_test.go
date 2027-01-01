@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
 	"math/big"
 	"net"
@@ -272,6 +273,50 @@ func TestPeerRemovalPreservesBusyJobsAndRevokesExistingConnections(t *testing.T)
 	}
 	if err := b.peerJSON(context.Background(), "node-a", "GET", "/peer/identity", nil, &identity); err != nil {
 		t.Fatal("fresh trust not active", err)
+	}
+}
+
+func TestPeerRemovalCompletesWithinOriginalRequest(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, _ := connectionNode(t, "node-b")
+	for _, pair := range [][2]*node{{a, b}, {b, a}} {
+		if status, err := pair[0].registerPeer(peerRegistration{pair[1].identity, pair[1].identity.Fingerprint}); status != 200 || err != nil {
+			t.Fatal(status, err)
+		}
+	}
+	response, err := a.request(context.Background(), b.identity.ID, "GET", "/peer/identity", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := json.Marshal(map[string]string{"id": b.identity.ID, "fingerprint": b.identity.Fingerprint, "origin": b.identity.Origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan int, 1)
+	go func() {
+		finished <- browseRequest(a, "POST", "/api/peers/remove", string(body), "X-Test", "").Code
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for a.hasPeer(b.identity.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("removal did not block new requests")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case status := <-finished:
+		t.Fatal("removal finished before the response closed", status)
+	default:
+	}
+	response.Body.Close()
+	select {
+	case status := <-finished:
+		if status != 200 || a.hasPeer(b.identity.ID) {
+			t.Fatal("registration not removed by the original request", status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("removal still pending after response closed")
 	}
 }
 

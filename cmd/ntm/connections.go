@@ -20,6 +20,8 @@ import (
 const peerRegistrationPrefix = "peer-registration/"
 const maxPeers = 16
 
+var errPeerBusy = errors.New("진행 중인 통신이 끝나면 다시 시도하세요.")
+
 // This public bundle contains no private key or administrator credential.
 // Its fingerprint must be compared with the other node over a trusted channel.
 type nodeIdentity struct {
@@ -269,7 +271,7 @@ func (n *node) removePeer(id, fingerprint, origin string) (int, error) {
 	// Stop new remote reads before waiting for existing work, preventing starvation.
 	n.peerDraining[id] = true
 	if n.peerInFlight[id] != 0 {
-		return 409, errors.New("새 통신을 차단했습니다. 진행 중인 통신이 끝나면 등록 해제를 다시 확인하세요.")
+		return 409, errPeerBusy
 	}
 	result, err := n.jobs.db.Exec("DELETE FROM settings WHERE key=?", peerRegistrationPrefix+id)
 	if err != nil {
@@ -341,7 +343,25 @@ func (n *node) connectionRoutes(admin, peer func(string, http.HandlerFunc)) {
 			fail(w, 400, "서버와 지문을 확인하세요.")
 			return
 		}
+		deadline := time.NewTimer(6 * time.Second)
+		defer deadline.Stop()
+		retry := time.NewTicker(100 * time.Millisecond)
+		defer retry.Stop()
 		status, err := n.removePeer(input.ID, input.Fingerprint, input.Origin)
+		for errors.Is(err, errPeerBusy) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-deadline.C:
+				fail(w, status, err.Error())
+				return
+			case <-retry.C:
+				if r.Context().Err() != nil {
+					return
+				}
+				status, err = n.removePeer(input.ID, input.Fingerprint, input.Origin)
+			}
+		}
 		if err != nil {
 			fail(w, status, err.Error())
 			return
