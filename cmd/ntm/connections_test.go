@@ -17,6 +17,7 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -168,6 +169,16 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 	} {
 		if err := validateAlternateOrigins("https://127.0.0.1:18543", origins); err == nil {
 			t.Fatal("invalid alternate origins accepted", origins)
+		}
+	}
+	for _, origin := range []string{"https://8.8.8.8:18543", "https://example.com:18543"} {
+		if err := validateAlternateOrigins("https://127.0.0.1:18543", []string{origin}); err == nil {
+			t.Fatal("public alternate origin accepted", origin)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := validateAlternateOrigins("https://192.168.0.154:18543", []string{"https://10.0.0.154:18543", "https://172.16.0.154:18543"}); err != nil {
+			t.Fatal("private alternate origins rejected:", err)
 		}
 	}
 }

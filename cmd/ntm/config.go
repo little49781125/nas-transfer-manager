@@ -60,6 +60,13 @@ func validateAlternateOrigins(primary string, alternates []string) error {
 			return errors.New("invalid or duplicate alternate HTTPS origin")
 		}
 		u, _ := url.Parse(origin)
+		// Alternate paths are the optional multi-LAN feature. Keep them on
+		// private/local interfaces; a public address or an unresolved DNS name
+		// must never silently become a parallel transfer route.
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil || !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+			return errors.New("alternate HTTPS origins must be private IP addresses")
+		}
 		if runtime.GOOS == "windows" && !net.ParseIP(u.Hostname()).IsLoopback() {
 			return errors.New("native Windows alternate origins require loopback addresses")
 		}

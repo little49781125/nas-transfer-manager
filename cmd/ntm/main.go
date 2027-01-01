@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -35,6 +36,7 @@ func main() {
 	initListen := flag.String("listen", "", "IP:port for -init")
 	initOrigin := flag.String("origin", "", "public HTTPS origin for -init")
 	var initAlternateOrigins []string
+	initAlternateList := flag.String("origin-alternates", "", "comma-separated additional HTTPS origins for -init, up to 3 times")
 	var initExports exportFlags
 	var mountedShares []discoveryVolume
 	flag.Func("share-readonly", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, false) })
@@ -52,6 +54,15 @@ func main() {
 		return nil
 	})
 	flag.Parse()
+	if strings.TrimSpace(*initAlternateList) != "" {
+		for _, value := range strings.Split(*initAlternateList, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				log.Fatal("origin-alternates contains an empty address")
+			}
+			initAlternateOrigins = append(initAlternateOrigins, value)
+		}
+	}
 	if len(mountedShares) != 0 && (*hash || *initDir != "" || *managedDir != "" || *backupDir != "" || *verifyArchive != "" || *discoveryManaged != "") {
 		log.Fatal("extra read-only shares are only available when serving an existing configuration")
 	}
@@ -115,7 +126,7 @@ func main() {
 		}
 	})
 	if verifyRequested {
-		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
+		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("verification requires only -verify-backup, -backup-sha256 and optional -backup-max-bytes")
 		}
 		result, err := verifyBackup(*verifyArchive, *verifyDigest, *backupLimit)
@@ -128,7 +139,7 @@ func main() {
 		return
 	}
 	if backupRequested {
-		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
+		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("backup requires -backup-managed and exactly one of -backup-output or -backup-stdout, with optional -backup-max-bytes")
 		}
 		var result backupResult
@@ -153,7 +164,7 @@ func main() {
 		return
 	}
 	if *initDir != "" || *managedDir != "" {
-		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && (len(initExports) != 0 || len(initAlternateOrigins) != 0) {
+		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && (len(initExports) != 0 || len(initAlternateOrigins) != 0 || *initAlternateList != "") {
 			log.Fatal("initialization modes cannot be mixed with each other, -config, -hash-password or positional arguments; managed mode chooses its own shares")
 		}
 		info, err := os.Stdin.Stat()
@@ -180,7 +191,7 @@ func main() {
 		}
 		return
 	}
-	if *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
+	if *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 		log.Fatal("initialization options require -init or -init-managed")
 	}
 	if *hash {

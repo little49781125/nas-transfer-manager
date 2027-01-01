@@ -33,7 +33,7 @@ services:
     network_mode: none
     stdin_open: true
     tty: false
-    command: [-init-managed, /data, -node-id, '${NTM_NODE_ID:?Set a node ID}', -listen, '0.0.0.0:8443', -origin, '${NTM_ORIGIN:?Set the HTTPS origin}']
+    command: [-init-managed, /data, -node-id, '${NTM_NODE_ID:?Set a node ID}', -listen, '0.0.0.0:8443', -origin, '${NTM_ORIGIN:?Set the HTTPS origin}', -origin-alternates, '${NTM_ORIGIN_ALTERNATES:-}']
   app:
     <<: *runtime
     command: [-config, /data/node/config/node.json]
