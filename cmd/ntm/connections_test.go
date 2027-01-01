@@ -170,6 +170,17 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 	}
 }
 
+func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testing.T) {
+	n, _ := connectionNode(t, "parallel-node")
+	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1", "https://127.0.0.2:1", "https://127.0.0.3:1"}
+	if got := n.transferParallelism("remote"); got != 3 {
+		t.Fatalf("parallel path count = %d, want 3", got)
+	}
+	if got := n.transferParallelism(n.cfg.NodeID); got != 1 {
+		t.Fatalf("local path count = %d, want 1", got)
+	}
+}
+
 func TestMislabelledPeerCannotAccessShares(t *testing.T) {
 	a, _ := connectionNode(t, "node-a")
 	b, _ := connectionNode(t, "node-b")

@@ -31,22 +31,23 @@ type peerConfig struct {
 }
 
 type config struct {
-	configFile    string
-	NodeID        string           `json:"node_id"`
-	Listen        string           `json:"listen"`
-	Origin        string           `json:"origin"`
-	AlternateOrigins []string      `json:"alternate_origins,omitempty"`
-	StateDir      string           `json:"state_dir"`
-	AdminHashFile string           `json:"admin_hash_file"`
-	TLSCert       string           `json:"tls_cert"`
-	TLSKey        string           `json:"tls_key"`
-	PeerCA        string           `json:"peer_ca"`
-	Exports       []exportConfig   `json:"exports"`
-	Peers         []peerConfig     `json:"peers"`
-	Discovery     *discoveryConfig `json:"discovery,omitempty"`
+	configFile       string
+	NodeID           string           `json:"node_id"`
+	Listen           string           `json:"listen"`
+	Origin           string           `json:"origin"`
+	AlternateOrigins []string         `json:"alternate_origins,omitempty"`
+	StateDir         string           `json:"state_dir"`
+	AdminHashFile    string           `json:"admin_hash_file"`
+	TLSCert          string           `json:"tls_cert"`
+	TLSKey           string           `json:"tls_key"`
+	PeerCA           string           `json:"peer_ca"`
+	Exports          []exportConfig   `json:"exports"`
+	Peers            []peerConfig     `json:"peers"`
+	Discovery        *discoveryConfig `json:"discovery,omitempty"`
 }
 
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+
 const maxAlternateOrigins = 3
 
 func validateAlternateOrigins(primary string, alternates []string) error {

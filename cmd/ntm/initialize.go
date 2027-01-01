@@ -36,12 +36,12 @@ func (flags *exportFlags) add(value string, writable bool) error {
 }
 
 type initialization struct {
-	Directory         string
-	NodeID            string
-	Listen            string
-	Origin            string
-	AlternateOrigins  []string
-	Exports           []exportConfig
+	Directory        string
+	NodeID           string
+	Listen           string
+	Origin           string
+	AlternateOrigins []string
+	Exports          []exportConfig
 }
 
 type initializationResult struct {
