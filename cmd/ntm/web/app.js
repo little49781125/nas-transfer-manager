@@ -1236,7 +1236,7 @@ function renderDiscoveryResult(result, token) {
         item.approve.disabled = shareApprovalBusy || item.blocked || (item.row.dataset.state === "candidate" && !item.confirm.checked);
       }
     }
-    const labels = {configured: "열 수 있는 폴더", candidate: "읽기 전용으로 연결할 수 있는 폴더", unmapped: "아직 연결하지 않은 공유 · 설치 때 연결 필요", unavailable: "경로 또는 앱 권한을 확인하세요", restricted: "공유 목록 또는 읽기 권한 제한", excluded: "접근하지 않도록 제외됨"};
+    const labels = {configured: "연결됨", candidate: "연결할 수 있음", unmapped: "앱에 아직 추가하지 않음", unavailable: "지금 열 수 없음", restricted: "권한 없음", excluded: "보호된 폴더"};
     byId("discovery-results").replaceChildren(...result.shares.map(share => {
       const row = element("li", "");
       row.dataset.state = share.state;
@@ -1251,14 +1251,14 @@ function renderDiscoveryResult(result, token) {
         const label = element("label", "", "check");
         const confirm = document.createElement("input");
         confirm.type = "checkbox";
-        label.append(confirm, document.createTextNode("이 공유를 관리자와 등록된 상대 서버에 읽기 전용으로 공개합니다."));
-        const approve = element("button", "이 폴더 연결", "quiet approve-share");
+        label.append(confirm, document.createTextNode("이 폴더를 읽기 전용으로 연결"));
+        const approve = element("button", "연결", "quiet approve-share");
         approve.disabled = true;
         const item = {share, row, confirm, approve, blocked:false};
         item.connected = approved => {
           row.dataset.state = "configured";
           row.dataset.exportId = approved.id;
-          status.textContent = "승인 완료 · 읽기 전용 연결";
+            status.textContent = "연결됨 · 읽기 전용";
           approve.textContent = "폴더 열기";
           label.hidden = true;
         };
@@ -1275,7 +1275,7 @@ function renderDiscoveryResult(result, token) {
             if (!/^dsm-[a-f0-9]{24}$/.test(approved?.id || "") || approved.dsm_path !== share.dsm_path) throw new Error("연결 결과를 확인할 수 없습니다.");
             item.connected(approved);
             await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(target, token)]);
-            byId("discovery-message").textContent = "읽기 전용으로 연결했습니다.";
+            byId("discovery-message").textContent = "폴더를 연결했습니다.";
             await openDiscoveredShare(approved.id, token);
           } catch(error) { if (active && token === discoveryToken) { item.blocked = true; byId("discovery-message").textContent = error.message + " 연결 상태를 다시 확인하세요."; } }
           finally { shareApprovalBusy = false; if (active) updateDiscoveryBatch(); }
@@ -1310,7 +1310,7 @@ function renderDiscoveryResult(result, token) {
           }
         }
         await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token), refreshSharesAfterDiscovery(target, token)]);
-        if (active && token === discoveryToken) byId("discovery-message").textContent = completed + "개 폴더를 읽기 전용으로 연결했습니다.";
+        if (active && token === discoveryToken) byId("discovery-message").textContent = completed + "개 폴더를 연결했습니다.";
       } catch(error) {
         // A request can fail after the server saved it. Re-read current state,
         // without repeating any approval, before showing the partial result.
@@ -1338,7 +1338,7 @@ async function refreshApprovedShares() {
   byId("approved-shares").replaceChildren(...rows.map(share => {
     const row = element("li", "");
     row.dataset.share = share.id;
-    row.append(element("strong", share.name), element("p", (share.state === "active" ? "읽기 전용 연결" : "연결 상태 확인 필요"), "job-detail"));
+    row.append(element("strong", share.name), element("p", (share.state === "active" ? "연결됨 · 읽기 전용" : "연결 상태 확인 필요"), "job-detail"));
     const remove = element("button", "연결 해제", "quiet remove-share");
     let confirmed = false;
     remove.addEventListener("click", async () => {
@@ -1350,7 +1350,7 @@ async function refreshApprovedShares() {
         if (!active || token !== discoveryToken) return;
         await Promise.all([refreshApprovedShares(), refreshSharesAfterDiscovery(source, token, share.id), refreshSharesAfterDiscovery(target, token, share.id)]);
         byId("discovery-results").replaceChildren();
-        byId("discovery-message").textContent = "공유 연결을 해제했습니다. 파일은 보존했습니다.";
+        byId("discovery-message").textContent = "폴더 연결을 해제했습니다. 파일은 그대로입니다.";
       } catch(error) { if (active && token === discoveryToken) byId("discovery-message").textContent = error.message; }
       finally { remove.disabled = false; }
     });
