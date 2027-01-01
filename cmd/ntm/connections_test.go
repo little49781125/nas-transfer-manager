@@ -212,6 +212,28 @@ func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testi
 	}
 }
 
+func TestRangeBatchScalesWithFileSizeAndRAMBudget(t *testing.T) {
+	n, _ := connectionNode(t, "range-budget")
+	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1"}
+	if got := n.rangeBatchChunks("remote", 16*chunkSize); got != 4 {
+		t.Fatalf("small file batch = %d chunks, want 4", got)
+	}
+	if got := n.rangeBatchChunks("remote", 4<<30); got != maxRangeChunks {
+		t.Fatalf("large file batch = %d chunks, want %d", got, maxRangeChunks)
+	}
+
+	n.peerOrigins["remote"] = []string{
+		"https://127.0.0.1:1", "https://127.0.0.2:1",
+	}
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 128 {
+		t.Fatalf("two-path batch = %d chunks, want 128", got)
+	}
+	n.cfg.TransferBufferMiB = minTransferBufferMiB
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 4 {
+		t.Fatalf("small-budget batch = %d chunks, want 4", got)
+	}
+}
+
 func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
 	a, _ := connectionNode(t, "node-a")
 	b, primary := connectionNode(t, "node-b")

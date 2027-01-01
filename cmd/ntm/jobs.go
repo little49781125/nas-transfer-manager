@@ -514,15 +514,38 @@ func (n *node) transferParallelism(peer string) int {
 	if paths == 1 {
 		return 1
 	}
-	// A range response is maxRangeChunks*chunkSize bytes. Never let the
-	// configured RAM budget increase fan-out beyond the fixed eight-request
-	// safety ceiling; the budget only prevents an overly small setting from
-	// creating more in-flight data than the operator allowed.
-	budgetRequests := int(n.cfg.transferBufferBytes() / (maxRangeChunks * chunkSize))
+	// Keep enough budget for the smallest useful range batch before selecting
+	// the path fan-out. The actual range size is derived after this choice and
+	// is divided across the selected requests.
+	const minimumRangeChunks = 4
+	budgetRequests := int(n.cfg.transferBufferBytes() / (minimumRangeChunks * chunkSize))
 	if budgetRequests < 1 {
 		budgetRequests = 1
 	}
 	return min(paths*4, min(8, budgetRequests))
+}
+
+// rangeBatchChunks chooses a wire read size for the current peer. A large
+// file can use up to 1 GiB per range, while a small configured RAM budget or
+// more parallel paths proportionally reduces each range. The result is always
+// at least one durable checkpoint and the sum of all in-flight ranges is at
+// most the configured transfer buffer (apart from ordinary allocator overhead).
+func (n *node) rangeBatchChunks(peer string, totalBytes int64) int {
+	parallel := n.transferParallelism(peer)
+	if parallel < 1 {
+		parallel = 1
+	}
+	budgetChunks := int(n.cfg.transferBufferBytes() / chunkSize)
+	if budgetChunks < parallel {
+		return 1
+	}
+	fileChunks := int((totalBytes + chunkSize - 1) / chunkSize)
+	// Aim for roughly four rounds over the file. Small files therefore keep
+	// the old 4 MiB durable boundary, while multi-gigabyte files grow toward
+	// the 1 GiB wire-read ceiling instead of issuing thousands of tiny reads.
+	target := (fileChunks + parallel*4 - 1) / (parallel * 4)
+	target = max(4, target)
+	return min(maxRangeChunks, min(target, max(1, budgetChunks/parallel)))
 }
 
 type fetchedRange struct {
@@ -531,12 +554,15 @@ type fetchedRange struct {
 	err    error
 }
 
-func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count int) ([][]byte, error) {
-	rangeCount := (count + maxRangeChunks - 1) / maxRangeChunks
+func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count, batch int) ([][]byte, error) {
+	if batch < 1 || batch > maxRangeChunks {
+		return nil, errors.New("invalid range batch size")
+	}
+	rangeCount := (count + batch - 1) / batch
 	results := make(chan fetchedRange, rangeCount)
-	for index := 0; index < count; index += maxRangeChunks {
+	for index := 0; index < count; index += batch {
 		index, chunkOffset := index, offset+int64(index)*chunkSize
-		parts := min(maxRangeChunks, count-index)
+		parts := min(batch, count-index)
 		go func() {
 			chunks, err := s.node.sourceRange(ctx, ref, meta, chunkOffset, parts, sourceIdentity)
 			if errors.Is(err, errRangeUnsupported) {
@@ -692,13 +718,14 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		}
 		parallel := s.node.transferParallelism(ref.Node)
 		remaining := meta.Size - offset
-		count := min(parallel, int((remaining+chunkSize-1)/chunkSize))
+		batch := s.node.rangeBatchChunks(ref.Node, remaining)
+		count := min(parallel*batch, int((remaining+chunkSize-1)/chunkSize))
 		for index := 0; index < count; index++ {
 			if err := waitCopyPayload(ctx, min(chunkSize, remaining-int64(index)*chunkSize)); err != nil {
 				return err
 			}
 		}
-		chunks, err := s.fetchChunks(ctx, ref, meta, item.SourceIdentity, offset, count)
+		chunks, err := s.fetchChunks(ctx, ref, meta, item.SourceIdentity, offset, count, batch)
 		if err != nil {
 			return err
 		}

@@ -64,11 +64,12 @@ separate maintenance task if a certificate rotation is required.
 ## What is measured
 
 The sender opens a bounded number of independent requests and selects
-registered origins round-robin. Durable resume checkpoints remain 1 MiB, but
-up to four adjacent checkpoints are read in one sequential 4 MiB range request
-when the peer supports it. With two or more registered origins it keeps up to
-four range requests in flight per origin (up to eight total); an older peer can
-fall back to individual chunk requests. This is request pipelining, not SMB
+registered origins round-robin. Durable resume checkpoints remain 1 MiB. The
+wire range size grows with the remaining file size and configured RAM budget:
+small files keep a roughly 4 MiB boundary, while very large files can use
+ranges up to 1 GiB. With two or more registered origins it keeps up to four
+range requests in flight per origin (up to eight total); an older peer can fall
+back to individual chunk requests. This is request pipelining, not SMB
 Multichannel.
 Measure
 the real result with synthetic files and record switch counters, both NAS NIC

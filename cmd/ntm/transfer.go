@@ -16,10 +16,11 @@ import (
 
 const chunkSize int64 = 1 << 20
 
-// Range reads coalesce several durable 1 MiB checkpoints into one sequential
-// source read. The checkpoint format stays at chunkSize, while the wire read
-// is bounded so a failed request never discards an unbounded amount of work.
-const maxRangeChunks = 4
+// Range reads coalesce durable 1 MiB checkpoints into one sequential source
+// read. The checkpoint format stays at chunkSize. A single wire read may be as
+// large as 1 GiB, but jobs derive the actual batch size from their configured
+// RAM budget and number of paths so the total in-flight payload stays bounded.
+const maxRangeChunks = 1024
 const maxFileSize int64 = 64 << 30
 
 var errRangeUnsupported = errors.New("peer does not support range batches")
