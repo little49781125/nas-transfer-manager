@@ -1219,7 +1219,7 @@ function renderDiscoveryResult(result, token) {
         item.approve.disabled = shareApprovalBusy || item.blocked || (item.row.dataset.state === "candidate" && !item.confirm.checked);
       }
     }
-    const labels = {configured: "열 수 있는 폴더", candidate: "읽기 전용으로 연결할 수 있는 폴더", unmapped: "아직 연결하지 않은 공유 · 설치 시 접근 범위 선택 필요", unavailable: "경로 또는 컨테이너 읽기 권한 확인 필요", restricted: "DSM 목록·읽기 권한 제한", excluded: "접근 대상에서 제외"};
+    const labels = {configured: "열 수 있는 폴더", candidate: "읽기 전용으로 연결할 수 있는 폴더", unmapped: "아직 연결하지 않은 공유 · 설치 때 연결 필요", unavailable: "경로 또는 앱 권한을 확인하세요", restricted: "공유 목록 또는 읽기 권한 제한", excluded: "접근하지 않도록 제외됨"};
     byId("discovery-results").replaceChildren(...result.shares.map(share => {
       const row = element("li", "");
       row.dataset.state = share.state;
@@ -1308,7 +1308,7 @@ function renderDiscoveryResult(result, token) {
     };
     updateDiscoveryBatch = updateBatch;
     updateBatch();
-    byId("discovery-message").textContent = result.source === "mounted" ? "열 폴더를 선택하세요." : "공유 " + result.shares.length + "개 확인 · DSM 로그아웃 완료.";
+    byId("discovery-message").textContent = result.source === "mounted" ? "열 폴더를 선택하세요." : "공유 " + result.shares.length + "개 확인 · NAS에서 로그아웃했습니다.";
 }
 
 function enableDiscoveryForm() {
@@ -1352,7 +1352,7 @@ byId("discovery").addEventListener("click", async () => {
     const settings = await api("/api/discovery");
     if (!active || token !== discoveryToken) return;
     discoveryEnabled = settings.enabled;
-    byId("discovery-origin").textContent = settings.enabled ? "DSM 주소 · " + settings.origin : (settings.mounted_shares || []).length ? "연결된 폴더" : "DSM 주소와 접근을 허용할 공유를 먼저 설정하세요.";
+    byId("discovery-origin").textContent = settings.enabled ? "NAS 주소 · " + settings.origin : (settings.mounted_shares || []).length ? "연결된 폴더" : "NAS 주소와 연결할 공유 폴더를 먼저 설정하세요.";
     const mappings = [...(settings.volumes || []).map(volume => ({...volume, scope:"볼륨"})),
       ...(settings.mounted_shares || []).map(share => ({...share, scope:"지정 공유"}))];
     byId("discovery-volumes").replaceChildren(...mappings.map(mapping => element("li", mapping.scope + " · " + mapping.dsm_path, "job-detail")));
