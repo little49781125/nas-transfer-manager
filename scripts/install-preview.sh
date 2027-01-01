@@ -15,11 +15,23 @@ image=$(value NTM_IMAGE)
 volume=$(value NTM_DATA_VOLUME)
 node_id=$(value NTM_NODE_ID)
 origin=$(value NTM_ORIGIN)
+alternates=$(value NTM_ORIGIN_ALTERNATES)
 [ -n "$image" ] && [ -n "$volume" ] && [ -n "$node_id" ] && [ -n "$origin" ] || {
     echo 'Set NTM_IMAGE, NTM_DATA_VOLUME, NTM_NODE_ID and NTM_ORIGIN first.' >&2
     exit 1
 }
 case "$volume" in *REPLACE*|'') echo 'Choose a new data volume name first.' >&2; exit 1;; esac
+
+compose_files='-f examples/compose.yaml'
+if [ -n "$alternates" ]; then
+    primary=$(value NTM_PRIMARY_BIND_ADDRESS)
+    secondary=$(value NTM_SECONDARY_BIND_ADDRESS)
+    [ -n "$primary" ] && [ -n "$secondary" ] || {
+        echo 'Set NTM_PRIMARY_BIND_ADDRESS and NTM_SECONDARY_BIND_ADDRESS when using alternate origins.' >&2
+        exit 1
+    }
+    compose_files="$compose_files -f examples/compose.multilan.yaml"
+fi
 
 if docker image inspect "$image" >/dev/null 2>&1; then :; else
     echo "Image not found locally: $image. Build or load it first; this script will not download it." >&2
@@ -37,8 +49,8 @@ IFS= read -r password
 stty echo
 printf '\n' >&2
 trap 'unset password' EXIT HUP INT TERM
-printf '%s\n' "$password" | docker compose --env-file "$env_file" -f examples/compose.yaml --profile setup run --rm -T setup
+printf '%s\n' "$password" | docker compose --env-file "$env_file" $compose_files --profile setup run --rm -T setup
 unset password
 trap - EXIT HUP INT TERM
-docker compose --env-file "$env_file" -f examples/compose.yaml up -d --no-build app
+docker compose --env-file "$env_file" $compose_files up -d --no-build app
 echo "설치가 끝났습니다. $origin 을 브라우저에서 여세요."

@@ -32,8 +32,10 @@ docker compose --env-file examples/node.env \
 ```
 
 Set `NTM_PRIMARY_BIND_ADDRESS` and `NTM_SECONDARY_BIND_ADDRESS` to the two
-addresses of the same NAS. If the second address is not listening, the app
-cannot use it even when it appears in the certificate.
+addresses of the same NAS. The guided installer selects this override
+automatically when `NTM_ORIGIN_ALTERNATES` is nonempty. If the second address
+is not listening, the app cannot use it even when it appears in the
+certificate.
 
 ## Important certificate rule
 
