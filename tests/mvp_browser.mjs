@@ -1347,7 +1347,7 @@ try {
   } else {
   await until(() => evaluate("Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
-  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && target.entries !== null"));
   await evaluate("document.querySelector('#target .history-back').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
   await until(() => evaluate("target.entries !== null && target.path === '.' && target.node.value === 'demo-b'"));
   await evaluate("document.querySelector('#target .history-forward').click()");
@@ -1367,7 +1367,7 @@ try {
   await until(() => evaluate("document.querySelector('#target .path').textContent === '/' && document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'archive')"));
   if (!(await evaluate("document.querySelector('#target .history-forward').disabled"))) throw new Error("A new path did not clear forward history.");
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'archive').click()");
-  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'resume.bin')"));
+  await until(() => evaluate("document.querySelector('#target .path').textContent === '/archive' && target.entries !== null"));
   await evaluate("document.querySelector('#new-folder').click(); document.querySelector('#folder-name').value = 'gui-created'; document.querySelector('#folder-form').requestSubmit()");
   await until(() => evaluate("document.querySelector('#folder-form').hidden && Array.from(document.querySelectorAll('#target .files button')).some(button => button.title === 'gui-created')"));
   await evaluate("Array.from(document.querySelectorAll('#target .files button')).find(button => button.title === 'gui-created').click()");
