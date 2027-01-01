@@ -27,7 +27,7 @@
 
 ## 아직 운영 기능으로 확정할 수 없는 항목
 
-최신 공개 체크아웃의 재현 결과는 [깨끗한 Docker 설치](evidence/clean-checkout-docker-20270101.md), [두 노드 시험](evidence/clean-checkout-pair-20270101.md), [Chrome 화면 시험](evidence/browser-loopback-20270101.md)에서 확인할 수 있습니다. 모두 합성 로컬 환경이며 실제 NAS 성공으로 해석하지 않습니다.
+최신 공개 체크아웃의 재현 결과는 [깨끗한 Docker 설치](evidence/clean-checkout-docker-20270101.md), [두 노드 시험](evidence/clean-checkout-pair-20270101.md), [Chrome 화면 시험](evidence/browser-loopback-20270101.md)에서 확인할 수 있습니다. 실제 두 NAS의 로그인·peer 연결·공유 목록·기존 전송 기록은 [읽기 전용 브라우저 확인](evidence/live-nas-browser-20270101.md)에 기록했지만, 이 기록은 모든 NAS 기능의 성공을 뜻하지 않습니다.
 
 - 실제 DSM의 모든 공유 폴더 자동 탐색과 자동 마운트
 - 임의 DSM ACL을 보존하는 일반 공유 쓰기
