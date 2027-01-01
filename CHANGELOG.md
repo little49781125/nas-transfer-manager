@@ -4,6 +4,7 @@
 
 - Preserved expired trash entries until an explicit, verified cleanup procedure exists. Trash records now bind to the moved object's device and inode identity, validate the recovery item before restore, and refuse service staging/trash paths as mutation targets.
 - Documented the Docker subnet and firewall mismatch that can make one peer direction fail while the host remains reachable. Installation guidance now requires checking the application network in both directions.
+- Added a fixed, configurable Docker bridge subnet to the Compose example and a two-node regression for remote folder rename, trash movement and restore.
 
 ## Unreleased developer preview
 
