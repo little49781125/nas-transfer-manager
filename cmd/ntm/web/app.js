@@ -30,6 +30,8 @@ let passwordPending = false;
 let copyPlan = null;
 let copyRecovery = null;
 let copyAbort = null;
+let fileActionPending = false;
+let trashContext = null;
 let loginEpoch = 0;
 const selectionLimit = 100;
 
@@ -114,6 +116,11 @@ function showLogin() {
   byId("discovery-message").textContent = "";
   ++discoveryToken;
   byId("connection-settings").hidden = true;
+  byId("trash-panel").hidden = true;
+  byId("trash-items").replaceChildren();
+  byId("trash-context").textContent = "";
+  byId("trash-message").textContent = "";
+  trashContext = null;
   ++settingsToken;
 }
 
@@ -207,6 +214,23 @@ function updateCopy() {
   byId("clear-selection").disabled = copyPending || source.selected.size === 0;
   byId("copy-rate").disabled = !active || copyPending;
   for (const panel of [source,target]) updatePageControls(panel);
+  updateActionButtons();
+}
+
+function panelCanChange(panel) {
+  return active && !copyPending && !uploadPending && !fileActionPending && panel.selected.size === 1 &&
+    panel.share.selectedOptions[0]?.dataset.writable === "true" && /^[a-f0-9]{64}$/.test(panel.identity) &&
+    panel.destinationState === "ready";
+}
+
+function updateActionButtons() {
+  for (const panel of [source,target]) {
+    const canChange = panelCanChange(panel);
+    panel.root.querySelector(".pane-rename").disabled = !canChange;
+    panel.root.querySelector(".pane-delete").disabled = !canChange;
+    panel.root.querySelector(".pane-trash").disabled = !active || fileActionPending ||
+      panel.share.selectedOptions[0]?.dataset.writable !== "true" || !/^[a-f0-9]{64}$/.test(panel.identity);
+  }
 }
 
 function size(bytes) {
@@ -328,6 +352,14 @@ function renderFiles(panel, preserveSelection = false) {
         const select = element("button", "복사 선택", "quiet select-folder");
         select.setAttribute("aria-label", label + " 폴더 복사 선택");
         select.addEventListener("click", () => {
+          selectEntry(panel,item,"single");
+        });
+        row.append(select);
+      } else if (entry.dir && panel === target) {
+        const select = element("button", "선택", "quiet select-folder");
+        select.setAttribute("aria-label", label + " 폴더 선택");
+        select.addEventListener("click", event => {
+          event.stopPropagation();
           selectEntry(panel,item,"single");
         });
         row.append(select);
@@ -1297,6 +1329,114 @@ byId("upload-form").addEventListener("submit", async event => {
     updateCopy();
     if (active) await refreshJobs();
   }
+});
+
+function selectedItem(panel) {
+  return panel.selected.size === 1 ? [...panel.selected.values()][0]?.selection : null;
+}
+
+async function renameSelected(panel) {
+  const item = selectedItem(panel);
+  if (!item || !panelCanChange(panel)) return;
+  const oldName = item.path.split("/").at(-1);
+  const name = window.prompt("새 이름", oldName);
+  if (name === null || name === oldName) return;
+  fileActionPending = true;
+  updateCopy();
+  try {
+    const result = await api("/api/rename", {node:item.node,share:item.share,path:item.path,name}, undefined,
+      {"X-NTM-Target-Identity":panel.identity});
+    notice.textContent = "이름을 바꿨습니다: " + result.path;
+    await listFiles(panel);
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    fileActionPending = false;
+    updateCopy();
+  }
+}
+
+async function deleteSelected(panel) {
+  const item = selectedItem(panel);
+  if (!item || !panelCanChange(panel)) return;
+  const label = item.path.split("/").at(-1);
+  if (!window.confirm("'" + label + "'을 휴지통으로 옮길까요?")) return;
+  fileActionPending = true;
+  updateCopy();
+  try {
+    const result = await api("/api/delete", {node:item.node,share:item.share,path:item.path}, undefined,
+      {"X-NTM-Target-Identity":panel.identity});
+    notice.textContent = "휴지통으로 옮겼습니다: " + result.path;
+    await listFiles(panel);
+  } catch (error) {
+    notice.textContent = error.message;
+  } finally {
+    fileActionPending = false;
+    updateCopy();
+  }
+}
+
+function renderTrash(items) {
+  const list = byId("trash-items");
+  list.replaceChildren();
+  if (!items.length) {
+    list.append(element("li", "휴지통이 비어 있습니다.", "empty"));
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement("li");
+    const name = item.path + (item.directory ? " · 폴더" : " · 파일");
+    const restore = element("button", "원래 위치로 복구", "quiet");
+    restore.addEventListener("click", async () => {
+      if (!trashContext || fileActionPending) return;
+      fileActionPending = true;
+      restore.disabled = true;
+      byId("trash-message").textContent = "복구 결과를 확인하는 중입니다.";
+      try {
+        const result = await api("/api/trash/restore", {node:trashContext.node,share:trashContext.share,id:item.id}, undefined,
+          {"X-NTM-Target-Identity":trashContext.identity});
+        byId("trash-message").textContent = "복구했습니다: " + result.path;
+        await listFiles(trashContext.panel);
+        await openTrash(trashContext.panel);
+      } catch (error) {
+        byId("trash-message").textContent = error.message;
+      } finally {
+        fileActionPending = false;
+        updateCopy();
+      }
+    });
+    row.append(element("span", name), restore);
+    list.append(row);
+  }
+}
+
+async function openTrash(panel) {
+  if (!active || panel.share.selectedOptions[0]?.dataset.writable !== "true" || !/^[a-f0-9]{64}$/.test(panel.identity)) return;
+  const context = {panel,node:panel.node.value,share:panel.share.value,identity:panel.identity};
+  trashContext = context;
+  byId("trash-panel").hidden = false;
+  byId("trash-context").textContent = nodeLabel(context.node) + " · " + shareLabel({id:context.share});
+  byId("trash-message").textContent = "휴지통을 불러오는 중입니다.";
+  try {
+    const items = await api(pathURL("/api/trash", {node:context.node,share:context.share}), undefined, undefined,
+      {"X-NTM-Source-Identity":context.identity});
+    if (trashContext === context) {
+      renderTrash(items);
+      byId("trash-message").textContent = "";
+    }
+  } catch (error) {
+    if (trashContext === context) byId("trash-message").textContent = error.message;
+  }
+}
+
+for (const panel of [source,target]) {
+  panel.root.querySelector(".pane-rename").addEventListener("click", () => renameSelected(panel));
+  panel.root.querySelector(".pane-delete").addEventListener("click", () => deleteSelected(panel));
+  panel.root.querySelector(".pane-trash").addEventListener("click", () => openTrash(panel));
+}
+byId("trash-close").addEventListener("click", () => {
+  byId("trash-panel").hidden = true;
+  trashContext = null;
 });
 byId("logout").addEventListener("click", async () => {
   copyAbort?.abort(); clearCopyPlan();

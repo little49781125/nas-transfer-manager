@@ -19,6 +19,7 @@ NAS Transfer Manager is an independent, Docker-oriented web file manager for dir
 - Per-folder destination checks with clear read-only/unavailable states before copying, uploading or creating a folder.
 - Administrator login with Argon2id, secure sessions, CSRF checks and pinned peer identities.
 - Browser upload with incremental hashing and resumable chunks; local/remote downloads with HTTP Range support.
+- Conditional writable-share actions: rename, move to a private application trash and restore without overwriting an existing path. Automatic 30-day trash cleanup is intentionally not enabled yet.
 
 The core uses Go, SQLite and browser JavaScript. It does not require a DSM host agent or a Docker socket inside the application.
 
@@ -58,7 +59,7 @@ Stop the launcher with Ctrl+C. [Installation](docs/INSTALLATION.md) covers Docke
 - The app sees only explicitly connected and approved folders. It cannot automatically access an unmounted host share.
 - Writable folders and private staging must pass ownership, permissions, directory identity, mount-boundary and link checks. Read-only access does not imply safe write access.
 - Synology ACLs can produce different POSIX mode views. **Do not disable the checks, remove existing ACLs, run as root or mount the whole NAS to make an error disappear.** General ACL-preserving writes remain a development task.
-- Existing destinations are refused. Automatic source deletion, recycle bin, media previews, compression and automatic rollback are not available yet.
+- Existing destinations are refused. Permanent deletion, media/PDF/text previews and compression are not provided. Trash restore is available only for a writable share that passes the same safety checks; automatic rollback and 30-day cleanup are not enabled.
 - A checksum confirms the copied contents. It does not prove the health of a storage pool or make concurrently edited source files a consistent snapshot.
 - Keep the service on a trusted network. It is an early developer preview, not an audited internet-facing file service.
 

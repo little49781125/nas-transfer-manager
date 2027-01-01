@@ -101,7 +101,7 @@
       </section>
       <div class="panes">
         <section class="pane" id="source" aria-labelledby="source-title">
-          <div class="pane-heading"><h2 id="source-title">① 복사할 파일</h2><button class="quiet search-open">파일 찾기</button></div>
+          <div class="pane-heading"><h2 id="source-title">① 복사할 파일</h2><div class="header-actions"><button class="quiet search-open">파일 찾기</button><button class="quiet pane-rename" disabled>이름 변경</button><button class="quiet pane-delete" disabled>휴지통으로</button><button class="quiet pane-trash" disabled>휴지통</button></div></div>
           <div class="selectors"><label>NAS 선택<select class="node"></select></label><label>공유 폴더<select class="share"></select></label></div>
           <div class="share-shortcuts" aria-label="복사할 공유 폴더"></div>
           <div class="breadcrumb"><button class="quiet up" aria-label="상위 폴더">↑</button><nav class="folder-trail" aria-label="원본 폴더 위치"></nav><span class="path sr-only"></span><button class="quiet reload-files" aria-label="원본 목록 새로고침">↻</button></div>
@@ -114,7 +114,7 @@
           <p id="file-details" class="job-detail" aria-live="polite"></p>
         </section>
         <section class="pane" id="target" aria-labelledby="target-title">
-          <div class="pane-heading"><h2 id="target-title">② 저장할 폴더</h2><div class="header-actions"><button class="quiet search-open">파일 찾기</button><button id="new-folder" class="quiet" disabled>새 폴더</button></div></div>
+          <div class="pane-heading"><h2 id="target-title">② 저장할 폴더</h2><div class="header-actions"><button class="quiet search-open">파일 찾기</button><button id="new-folder" class="quiet" disabled>새 폴더</button><button class="quiet pane-rename" disabled>이름 변경</button><button class="quiet pane-delete" disabled>휴지통으로</button><button class="quiet pane-trash" disabled>휴지통</button></div></div>
           <div class="selectors"><label>NAS 선택<select class="node"></select></label><label>공유 폴더<select class="share"></select></label></div>
           <div class="share-shortcuts" aria-label="저장할 공유 폴더"></div>
           <div class="breadcrumb"><button class="quiet up" aria-label="상위 폴더">↑</button><nav class="folder-trail" aria-label="저장할 폴더 위치"></nav><span class="path sr-only"></span><button class="quiet reload-files" aria-label="대상 목록 새로고침">↻</button></div>
@@ -130,6 +130,13 @@
           <div class="list-more"><button class="quiet more-files" hidden>목록 더 보기</button><p class="page-message job-detail" role="status"></p></div>
         </section>
       </div>
+      <section id="trash-panel" class="pane trash-panel" hidden aria-labelledby="trash-title">
+        <div class="pane-heading"><h2 id="trash-title">휴지통</h2><button id="trash-close" class="quiet">닫기</button></div>
+        <p id="trash-context" class="job-detail"></p>
+        <p class="job-detail">여기서 복구하면 원래 폴더로 돌아갑니다. 같은 이름의 파일이 있으면 기존 파일을 보호하기 위해 복구하지 않습니다.</p>
+        <p id="trash-message" class="notice" role="status"></p>
+        <ul id="trash-items"></ul>
+      </section>
       <details class="pane upload-panel" id="pc-upload">
         <summary id="upload-title">내 PC의 파일을 NAS에 넣기</summary>
         <form id="upload-form">

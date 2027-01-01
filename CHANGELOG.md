@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Added safe rename, private trash move and no-overwrite restore actions for writable shares.
+- Added an explicit configurable Docker bridge subnet so deployment does not silently pick a firewall-incompatible network.
+- Removed the text-preview UI; the copy-confirmation list remains.
+
 ## Unreleased developer preview
 
 - Symmetric two-node browser UI, explicit shared-folder browsing and direct mTLS copies.

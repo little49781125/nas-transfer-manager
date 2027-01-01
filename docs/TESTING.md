@@ -45,6 +45,10 @@ Other portable scripts cover uploads, folder trees and downloads. Read their CLI
 
 The folder-readiness option checks an actual writable target, requests a legacy-format listing with the readiness field omitted, and confirms browsing still works while destination actions remain disabled. Other denial states use DOM-only fixtures. Separate Linux tests exercise actual permission failures and a read-only container filesystem; neither is a test of the Synology ACL enforcement module.
 
+## Rename and trash actions
+
+`go test ./cmd/ntm -run 'Test(FileActions|Rename|Delete)' -count=1` exercises local and pinned-remote rename, move-to-trash, no-overwrite restore, identity checks and the HTTP routes. Delete never permanently removes a file: it moves the object into the export's private `.ntm-trash` directory. Automatic 30-day cleanup is intentionally not enabled. The tests use temporary synthetic exports only; they do not exercise a live DSM ACL or an operating NAS share.
+
 ## Observed scope
 
 - Native Windows and actual PC Linux containers have exercised the core copy engine, persistent jobs, resume and no-overwrite behavior.

@@ -12,6 +12,7 @@ GitHub Issues and pull requests are the work tracker. This page records prioriti
 - [ ] Public clean-install rehearsal from repository instructions.
 - [ ] Green public CI and reviewed distribution notices.
 - [ ] Complete the [release checklist](RELEASE_POLICY.md) before publishing an installable release.
+- [x] Conditional rename, private trash move and no-overwrite restore for writable folders.
 
 ## Next: make actual NAS folders practical
 
@@ -23,6 +24,6 @@ GitHub Issues and pull requests are the work tracker. This page records prioriti
 
 ## Later
 
-Trash/restore, previews, compression, metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. Safe moves must preserve originals when deletion safety cannot be proven.
+Automatic 30-day trash cleanup, metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. Safe moves must preserve originals when deletion safety cannot be proven.
 
 No automatic source deletion, ACL conversion, privileged-container fallback or whole-volume RW exposure is a roadmap shortcut.

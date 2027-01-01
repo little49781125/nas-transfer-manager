@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -92,6 +93,22 @@ func directoryVersion(file *os.File) (string, error) {
 
 func (e *export) mkdirChild(_ *os.File, name string) error {
 	return e.root.Mkdir(name, 0700)
+}
+
+// MoveFile refuses to replace an existing destination on Windows. The input
+// paths have already passed validPath and root identity checks in the caller.
+func renameNoReplace(root *os.Root, oldName, newName string) error {
+	oldPath := filepath.Join(root.Name(), filepath.FromSlash(oldName))
+	newPath := filepath.Join(root.Name(), filepath.FromSlash(newName))
+	oldPtr, err := windows.UTF16PtrFromString(oldPath)
+	if err != nil {
+		return err
+	}
+	newPtr, err := windows.UTF16PtrFromString(newPath)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFile(oldPtr, newPtr)
 }
 
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {

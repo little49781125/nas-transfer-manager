@@ -204,6 +204,24 @@ func (e *export) mkdirChild(parent *os.File, name string) error {
 	return unix.Mkdirat(int(parent.Fd()), path.Base(name), 0700)
 }
 
+// renameNoReplace is the kernel-enforced no-overwrite primitive used by
+// user-visible rename, trash move and restore. The caller has already checked
+// the objects through the export root; RENAME_NOREPLACE closes the final
+// check-versus-use window for the destination name.
+func renameNoReplace(root *os.Root, oldName, newName string) error {
+	oldParent, err := root.Open(path.Dir(oldName))
+	if err != nil {
+		return err
+	}
+	defer oldParent.Close()
+	newParent, err := root.Open(path.Dir(newName))
+	if err != nil {
+		return err
+	}
+	defer newParent.Close()
+	return unix.Renameat2(int(oldParent.Fd()), path.Base(oldName), int(newParent.Fd()), path.Base(newName), unix.RENAME_NOREPLACE)
+}
+
 func lockState(name string) (*os.File, error) {
 	fd, err := unix.Open(name, unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_CREAT|unix.O_RDWR, 0600)
 	if err != nil {
