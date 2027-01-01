@@ -23,6 +23,18 @@ NTM_ORIGIN_ALTERNATES=https://192.168.0.238:18543
 The values belong in a new-node setup file. Do not put passwords or private
 keys in that file.
 
+The Docker port must also be published on both host addresses. Use the
+repository's optional override (in addition to `compose.yaml`):
+
+```sh
+docker compose --env-file examples/node.env \
+  -f examples/compose.yaml -f examples/compose.multilan.yaml up -d --no-build app
+```
+
+Set `NTM_PRIMARY_BIND_ADDRESS` and `NTM_SECONDARY_BIND_ADDRESS` to the two
+addresses of the same NAS. If the second address is not listening, the app
+cannot use it even when it appears in the certificate.
+
 ## Important certificate rule
 
 Every alternate address must be present in that node's HTTPS certificate SAN.
