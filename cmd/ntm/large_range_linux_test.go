@@ -46,3 +46,28 @@ func TestReadRangeBeyond64GiB(t *testing.T) {
 		t.Fatalf("peer range mismatch: %v", err)
 	}
 }
+
+func TestLargeSparseFolderManifest(t *testing.T) {
+	n, _ := connectionNode(t, "large-folder")
+	root := filepath.Join(n.getExport("files").cfg.Path, "folder")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a", "b"} {
+		f, err := os.OpenFile(filepath.Join(root, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Truncate((32 << 30) + 1); err != nil {
+			f.Close()
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest, err := n.localTree(context.Background(), sourceRef{Node: n.cfg.NodeID, Share: "files", Path: "folder"})
+	if err != nil || manifest.Size != (64<<30)+2 || len(manifest.Files) != 2 {
+		t.Fatalf("large folder manifest: size=%d files=%d error=%v", manifest.Size, len(manifest.Files), err)
+	}
+}
