@@ -49,6 +49,8 @@ Proceed only if setup exits successfully. It refuses an already initialized/none
 docker compose --env-file examples/node.env -f examples/compose.yaml up -d app
 ```
 
+If setup reports `provide the administrator password through redirected stdin`, the password was not attached to the container. Do not run setup with a bare `docker run`; use the exact `printf ... | docker compose ... run --rm -T setup` form from step 5. `-T` disables only the display TTY, while the pipe still supplies standard input. Never put the password in a command argument or file.
+
 Open the origin configured in `node.env`, verify the certificate and log in. The managed preview contains synthetic read-only examples and a writable received-files folder. Stop the app with `docker compose ... stop app`; preserve its volume. `down --volumes`, data restoration, schema repair and volume deletion are not update instructions.
 
 ## Two actual hosts

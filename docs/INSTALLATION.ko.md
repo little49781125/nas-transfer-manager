@@ -60,6 +60,8 @@
    docker compose --env-file examples/node.env -f examples/compose.yaml up -d app
    ```
 
+   초기 설정에서 `provide the administrator password through redirected stdin` 오류가 나오면 비밀번호가 컨테이너에 전달되지 않은 것입니다. `docker run`으로 setup을 직접 실행하지 말고, 위 5번처럼 `printf ... | docker compose ... run --rm -T setup` 명령을 그대로 사용하세요. `-T`는 화면용 TTY만 끄며 파이프로 비밀번호를 전달할 수 있습니다. 비밀번호를 명령 줄이나 파일에 적지 마세요.
+
 7. `NTM_ORIGIN`에 적은 주소로 접속해 앞에서 만든 **프로그램 비밀번호**로 로그인합니다. 예제 설치에는 연습용 읽기 폴더와 저장 폴더만 있습니다. 사용을 멈출 때는 다음 명령으로 앱만 중지하고 데이터는 보존합니다.
 
    ```sh
