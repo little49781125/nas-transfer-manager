@@ -385,9 +385,15 @@ func (n *node) connectionRoutes(admin, peer func(string, http.HandlerFunc)) {
 		var other nodeIdentity
 		err := n.peerJSON(r.Context(), id, "GET", "/peer/identity", nil, &other)
 		state := "connected"
-		if err != nil {
+		var rejection *peerRejection
+		switch {
+		case errors.Is(err, errPeerIdentity):
+			state = "identity_mismatch"
+		case errors.As(err, &rejection):
+			state = "registration_rejected"
+		case err != nil:
 			state = "unavailable"
-		} else if other.ID != id || other.Origin != info.Origin || other.Fingerprint != info.Fingerprint || other.Version != 1 {
+		case other.ID != id || other.Origin != info.Origin || other.Fingerprint != info.Fingerprint || other.Version != 1:
 			state = "identity_mismatch"
 		}
 		sendJSON(w, 200, map[string]string{"id": id, "state": state})

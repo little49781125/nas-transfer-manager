@@ -20,7 +20,7 @@ This page separates implemented behavior from evidence that is still local-only.
 | Existing-target protection | Implemented, locally verified | Conflict returns 409; no implicit overwrite |
 | Create folder | Implemented, conditional | Only on an approved writable folder |
 | Rename | Implemented, conditional | No-replace rename on an approved writable folder |
-| Delete, trash and restore | Implemented, conditional | `.ntm-trash`, 30-day cleanup, writable approval required |
+| Delete, trash and restore | Implemented, conditional | `.ntm-trash`, writable approval required, automatic permanent deletion deferred |
 | Mobile layout | Implemented, locally verified | 320/390px layouts |
 | Simple Korean UI | Implemented, locally verified | Uses NAS/share-folder wording and minimal controls |
 | Multiple LAN paths | Conditional | Application-level path selection and parallel chunks only |

@@ -32,6 +32,7 @@ const trashDir = ".ntm-trash"
 const trashRetention = 30 * 24 * time.Hour
 
 type trashRecord struct {
+	ObjectID     string    `json:"object_id,omitempty"`
 	ID           string    `json:"id"`
 	OriginalPath string    `json:"original_path"`
 	DeletedAt    time.Time `json:"deleted_at"`
@@ -81,6 +82,32 @@ func (e *export) mutationParent(filePath string) (*os.File, string, error) {
 	return parent, identity, nil
 }
 
+func validTrashID(id string) bool {
+	if len(id) != 32 || strings.ToLower(id) != id {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
+}
+
+func (e *export) readTrashRecord(id string) (trashRecord, error) {
+	var record trashRecord
+	if !validTrashID(id) {
+		return record, errPath
+	}
+	file, err := e.open(trashDir+"/"+id+".json", false)
+	if err != nil {
+		return record, err
+	}
+	defer file.Close()
+	raw, err := io.ReadAll(io.LimitReader(file, 8193))
+	if err != nil || len(raw) > 8192 || json.Unmarshal(raw, &record) != nil ||
+		record.ID != id || !validPath(record.OriginalPath) || record.OriginalPath == "." || record.DeletedAt.IsZero() {
+		return trashRecord{}, errPath
+	}
+	return record, nil
+}
+
 func (e *export) removePath(filePath string) (fileMutationResult, error) {
 	e.mutationMu.Lock()
 	defer e.mutationMu.Unlock()
@@ -96,33 +123,60 @@ func (e *export) removePath(filePath string) (fileMutationResult, error) {
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() {
 		return fileMutationResult{}, errPath
 	}
-	// Do not allow a request to remove the service staging or trash area.
+	// The service's staging and trash areas are implementation state, never
+	// user-selected mutation targets.
 	if path.Base(filePath) == stageDir || path.Dir(filePath) == stageDir ||
 		path.Base(filePath) == trashDir || path.Dir(filePath) == trashDir {
 		return fileMutationResult{}, errPath
+	}
+	source, err := e.open(filePath, info.IsDir())
+	if err != nil {
+		return fileMutationResult{}, err
+	}
+	defer source.Close()
+	objectID, err := directoryIdentity(source)
+	if err != nil {
+		return fileMutationResult{}, err
 	}
 	trash, err := e.openTrashDirectory()
 	if err != nil {
 		return fileMutationResult{}, err
 	}
 	defer trash.Close()
+	if err := syncDirectory(e.dir); err != nil {
+		return fileMutationResult{}, err
+	}
 	id, err := newTrashID()
 	if err != nil {
 		return fileMutationResult{}, err
 	}
-	trashPath := trashDir + "/" + id + ".item"
-	metaPath := trashDir + "/" + id + ".json"
-	if err := e.root.Rename(filePath, trashPath); err != nil {
-		if os.IsExist(err) {
-			return fileMutationResult{}, errMutationUnconfirmed
-		}
+	record, err := json.Marshal(trashRecord{ID: id, OriginalPath: filePath, DeletedAt: time.Now().UTC(), ObjectID: objectID})
+	if err != nil {
 		return fileMutationResult{}, err
 	}
-	record, err := json.Marshal(trashRecord{ID: id, OriginalPath: filePath, DeletedAt: time.Now().UTC()})
-	if err != nil || e.root.WriteFile(metaPath, record, 0600) != nil {
+	// Persist the recovery record before moving the source. A failed move may
+	// leave an unlisted record, which is preserved for inspection.
+	meta, err := e.root.OpenFile(trashDir+"/"+id+".json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return fileMutationResult{}, err
+	}
+	_, writeErr := meta.Write(record)
+	syncErr := meta.Sync()
+	closeErr := meta.Close()
+	if errors.Join(writeErr, syncErr, closeErr, syncDirectory(trash)) != nil {
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
-	if err := syncDirectory(trash); err != nil {
+	itemPath := trashDir + "/" + id + ".item"
+	if err := e.moveNoReplace(parent, trash, path.Base(filePath), id+".item", filePath, itemPath); err != nil {
+		return fileMutationResult{}, errMutationUnconfirmed
+	}
+	moved, err := e.open(itemPath, info.IsDir())
+	if err != nil {
+		return fileMutationResult{}, errMutationUnconfirmed
+	}
+	movedID, idErr := directoryIdentity(moved)
+	moved.Close()
+	if idErr != nil || movedID != objectID || errors.Join(syncDirectory(trash), syncDirectory(parent)) != nil {
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
 	return fileMutationResult{Path: filePath, TrashID: id}, nil
@@ -131,24 +185,33 @@ func (e *export) removePath(filePath string) (fileMutationResult, error) {
 func (e *export) restorePath(id string) (fileMutationResult, error) {
 	e.mutationMu.Lock()
 	defer e.mutationMu.Unlock()
-	if len(id) != 32 {
+	if !e.cfg.Writable || !e.privateWriterDirectory(e.dir) || !validTrashID(id) {
 		return fileMutationResult{}, errPath
 	}
-	if _, err := hex.DecodeString(id); err != nil {
-		return fileMutationResult{}, errPath
-	}
-	metaPath := trashDir + "/" + id + ".json"
-	itemPath := trashDir + "/" + id + ".item"
-	raw, err := e.root.ReadFile(metaPath)
+	trash, err := e.open(trashDir, true)
 	if err != nil {
 		return fileMutationResult{}, err
 	}
-	var record trashRecord
-	if json.Unmarshal(raw, &record) != nil || record.ID != id || !validPath(record.OriginalPath) || record.OriginalPath == "." {
+	defer trash.Close()
+	if !e.privateWriterDirectory(trash) {
 		return fileMutationResult{}, errPath
 	}
-	item, err := e.root.Lstat(itemPath)
-	if err != nil || item.Mode()&os.ModeSymlink != 0 {
+	record, err := e.readTrashRecord(id)
+	if err != nil || record.ObjectID == "" {
+		return fileMutationResult{}, errPath
+	}
+	itemPath := trashDir + "/" + id + ".item"
+	info, err := e.root.Lstat(itemPath)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() {
+		return fileMutationResult{}, errPath
+	}
+	item, err := e.open(itemPath, info.IsDir())
+	if err != nil {
+		return fileMutationResult{}, errPath
+	}
+	defer item.Close()
+	objectID, err := directoryIdentity(item)
+	if err != nil || objectID != record.ObjectID {
 		return fileMutationResult{}, errPath
 	}
 	parent, _, err := e.mutationParent(record.OriginalPath)
@@ -156,20 +219,17 @@ func (e *export) restorePath(id string) (fileMutationResult, error) {
 		return fileMutationResult{}, err
 	}
 	defer parent.Close()
-	if _, err := e.root.Lstat(record.OriginalPath); err == nil {
-		return fileMutationResult{}, os.ErrExist
-	} else if !os.IsNotExist(err) {
-		return fileMutationResult{}, err
-	}
-	trash, err := e.openTrashDirectory()
-	if err != nil {
-		return fileMutationResult{}, err
-	}
-	defer trash.Close()
-	if err := e.moveNoReplace(trash, parent, path.Base(itemPath), path.Base(record.OriginalPath), itemPath, record.OriginalPath); err != nil {
+	if err := e.moveNoReplace(trash, parent, id+".item", path.Base(record.OriginalPath), itemPath, record.OriginalPath); err != nil {
+		if os.IsExist(err) {
+			return fileMutationResult{}, os.ErrExist
+		}
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
-	if err := e.root.Remove(metaPath); err != nil || syncDirectory(parent) != nil {
+	if errors.Join(syncDirectory(parent), syncDirectory(trash)) != nil {
+		return fileMutationResult{}, errMutationUnconfirmed
+	}
+	// Remove only this service's metadata after the restored item is durable.
+	if err := e.root.Remove(trashDir + "/" + id + ".json"); err != nil || syncDirectory(trash) != nil {
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
 	return fileMutationResult{Path: record.OriginalPath, TrashID: id}, nil
@@ -186,39 +246,43 @@ func (e *export) listTrash() ([]trashView, error) {
 		return nil, err
 	}
 	defer dir.Close()
+	if !e.privateWriterDirectory(dir) {
+		return nil, errPath
+	}
 	rows, err := dir.ReadDir(2001)
 	if err != nil && err != io.EOF {
 		return nil, err
 	}
+	if len(rows) > 2000 {
+		return nil, errors.New("trash listing exceeds the supported limit")
+	}
 	result := make([]trashView, 0, len(rows))
-	now := time.Now().UTC()
 	for _, row := range rows {
 		if row.IsDir() || !strings.HasSuffix(row.Name(), ".json") {
 			continue
 		}
-		raw, err := e.root.ReadFile(trashDir + "/" + row.Name())
+		id := strings.TrimSuffix(row.Name(), ".json")
+		record, err := e.readTrashRecord(id)
 		if err != nil {
 			continue
 		}
-		var record trashRecord
-		if json.Unmarshal(raw, &record) != nil || len(record.ID) != 32 || !validPath(record.OriginalPath) || record.DeletedAt.IsZero() {
+		itemPath := trashDir + "/" + id + ".item"
+		info, err := e.root.Lstat(itemPath)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() {
 			continue
 		}
-		if record.DeletedAt.Before(now.Add(-trashRetention)) {
-			// Expiry is deliberately best-effort: only a fully valid record and
-			// its matching non-symlink item may be removed. Ambiguous entries stay.
-			itemPath := trashDir + "/" + record.ID + ".item"
-			item, itemErr := e.root.Lstat(itemPath)
-			if itemErr == nil && item.Mode()&os.ModeSymlink == 0 {
-				if e.root.RemoveAll(itemPath) == nil {
-					_ = e.root.Remove(trashDir + "/" + record.ID + ".json")
-					continue
-				}
-			}
+		item, err := e.open(itemPath, info.IsDir())
+		if err != nil {
+			continue
 		}
-		result = append(result, trashView{ID: record.ID, OriginalPath: record.OriginalPath, DeletedAt: record.DeletedAt})
+		objectID, err := directoryIdentity(item)
+		item.Close()
+		if err != nil || record.ObjectID != "" && record.ObjectID != objectID {
+			continue
+		}
+		// Listing never permanently deletes user data, including expired items.
+		result = append(result, trashView{ID: id, OriginalPath: record.OriginalPath, DeletedAt: record.DeletedAt})
 	}
-	_ = syncDirectory(dir)
 	return result, nil
 }
 
@@ -240,17 +304,22 @@ func (e *export) renamePath(filePath, newName string) (fileMutationResult, error
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() && !info.IsDir() {
 		return fileMutationResult{}, errPath
 	}
-	if path.Base(filePath) == stageDir || newName == stageDir {
+	if path.Base(filePath) == stageDir || path.Dir(filePath) == stageDir ||
+		path.Base(filePath) == trashDir || path.Dir(filePath) == trashDir || newName == stageDir || newName == trashDir {
 		return fileMutationResult{}, errPath
+	}
+	source, err := e.open(filePath, info.IsDir())
+	if err != nil {
+		return fileMutationResult{}, err
+	}
+	defer source.Close()
+	objectID, err := directoryIdentity(source)
+	if err != nil {
+		return fileMutationResult{}, err
 	}
 	newPath := path.Join(path.Dir(filePath), newName)
 	if !validPath(newPath) || newPath == filePath {
 		return fileMutationResult{}, errPath
-	}
-	if _, err := e.root.Lstat(newPath); err == nil {
-		return fileMutationResult{}, os.ErrExist
-	} else if !os.IsNotExist(err) {
-		return fileMutationResult{}, err
 	}
 	if err := e.renameNoReplace(parent, path.Base(filePath), newName, filePath, newPath); err != nil {
 		if os.IsExist(err) {
@@ -258,15 +327,17 @@ func (e *export) renamePath(filePath, newName string) (fileMutationResult, error
 		}
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
-	if _, err := e.root.Lstat(newPath); err != nil {
+	moved, err := e.open(newPath, info.IsDir())
+	if err != nil {
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
-	if err := syncDirectory(parent); err != nil {
+	movedID, idErr := directoryIdentity(moved)
+	moved.Close()
+	if idErr != nil || movedID != objectID || syncDirectory(parent) != nil {
 		return fileMutationResult{}, errMutationUnconfirmed
 	}
 	return fileMutationResult{Path: newPath}, nil
 }
-
 func (n *node) mutateFileHandler(w http.ResponseWriter, r *http.Request, local bool, rename bool) {
 	var input fileMutationRequest
 	if !readJSON(w, r, &input) {
@@ -438,4 +509,3 @@ func (n *node) trashListHandler(w http.ResponseWriter, r *http.Request, local bo
 	}
 	sendJSON(w, http.StatusOK, result)
 }
-

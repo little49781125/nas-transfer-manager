@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -95,18 +96,22 @@ func (e *export) mkdirChild(_ *os.File, name string) error {
 }
 
 func (e *export) renameNoReplace(_ *os.File, _, _ string, oldPath, newPath string) error {
-	return e.root.Rename(oldPath, newPath)
+	return e.moveNoReplace(nil, nil, "", "", oldPath, newPath)
 }
 
 func (e *export) moveNoReplace(_, _ *os.File, _, _ string, oldPath, newPath string) error {
-	if _, err := e.root.Lstat(newPath); err == nil {
-		return os.ErrExist
-	} else if !os.IsNotExist(err) {
+	// MoveFile refuses an existing destination. The native Windows runner is
+	// intended for private local fixtures; Linux uses directory-relative renameat2.
+	from, err := windows.UTF16PtrFromString(filepath.Join(e.cfg.Path, filepath.FromSlash(oldPath)))
+	if err != nil {
 		return err
 	}
-	return e.root.Rename(oldPath, newPath)
+	to, err := windows.UTF16PtrFromString(filepath.Join(e.cfg.Path, filepath.FromSlash(newPath)))
+	if err != nil {
+		return err
+	}
+	return windows.MoveFile(from, to)
 }
-
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {
 	name := stageName(id)
 	if info, err := e.root.Lstat(name); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {
@@ -183,4 +188,3 @@ func lockExistingState(file *os.File) error {
 	return windows.LockFileEx(windows.Handle(file.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
 		0, 1, 0, &windows.Overlapped{})
 }
-

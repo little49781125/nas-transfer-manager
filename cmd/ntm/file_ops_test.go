@@ -78,46 +78,20 @@ func TestFileOpsRejectSymlinkAndStage(t *testing.T) {
 	if _, err := e.renamePath(stageDir, "other"); !errors.Is(err, errPath) {
 		t.Fatalf("stage rename was accepted: %v", err)
 	}
-}
-
-func TestFileOpsTrashExpiry(t *testing.T) {
-	e, root := fileOpsExport(t)
-	if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("old"), 0600); err != nil {
-		t.Fatal(err)
+	if _, err := e.removePath(stageDir + "/keep.txt"); !errors.Is(err, errPath) {
+		t.Fatalf("nested stage deletion was accepted: %v", err)
 	}
-	removed, err := e.removePath("old.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
-	raw, err := os.ReadFile(meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var record trashRecord
-	if err := json.Unmarshal(raw, &record); err != nil {
-		t.Fatal(err)
-	}
-	record.DeletedAt = time.Now().UTC().Add(-trashRetention - time.Hour)
-	raw, _ = json.Marshal(record)
-	if err := os.WriteFile(meta, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := e.listTrash()
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("expired trash remains: rows=%d err=%v", len(rows), err)
-	}
-	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
-		t.Fatal("expired trash item remains")
+	if _, err := e.renamePath("keep.txt", stageDir); !errors.Is(err, errPath) {
+		t.Fatalf("rename into stage was accepted: %v", err)
 	}
 }
 
-func TestFileOpsTrashExpiryDirectory(t *testing.T) {
+func TestFileOpsTrashListingNeverDeletesExpiredItems(t *testing.T) {
 	e, root := fileOpsExport(t)
 	if err := os.Mkdir(filepath.Join(root, "old-dir"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "old-dir", "nested.txt"), []byte("old"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "old-dir", "nested.txt"), []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	removed, err := e.removePath("old-dir")
@@ -134,15 +108,55 @@ func TestFileOpsTrashExpiryDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	record.DeletedAt = time.Now().UTC().Add(-trashRetention - time.Hour)
+	raw, err = json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(meta, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.listTrash()
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("listing: %v, %v", rows, err)
+	}
+	if _, err := e.restorePath(removed.TrashID); err != nil {
+		t.Fatal(err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(root, "old-dir", "nested.txt")); err != nil || string(raw) != "keep" {
+		t.Fatal("content changed", err)
+	}
+}
+
+func TestFileOpsTrashRejectsTamperedRecord(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "old.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("old.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := filepath.Join(root, trashDir, removed.TrashID+".json")
+	raw, err := os.ReadFile(meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record trashRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	record.ObjectID = "wrong"
 	raw, _ = json.Marshal(record)
 	if err := os.WriteFile(meta, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if rows, err := e.listTrash(); err != nil || len(rows) != 0 {
-		t.Fatalf("expired directory trash remains: rows=%d err=%v", len(rows), err)
+	if _, err := e.restorePath(removed.TrashID); !errors.Is(err, errPath) {
+		t.Fatalf("accepted tampered record: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); !os.IsNotExist(err) {
-		t.Fatal("expired directory trash remains")
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); err != nil {
+		t.Fatal("item lost", err)
+	}
+	if rows, err := e.listTrash(); err != nil || len(rows) != 0 {
+		t.Fatalf("tampered listing: %v, %v", rows, err)
 	}
 }
-

@@ -1450,7 +1450,7 @@ async function loadConnectionSettings() {
       try {
         const result = await api(pathURL("/api/peers/status", { node: peer.id }));
         if (!active || token !== settingsToken) return;
-        status.textContent = ({connected: "연결됨", draining: "연결 해제 중", unavailable: "연결할 수 없음", identity_mismatch: "서버 확인값이 다릅니다."})[result.state] || "상태 확인 실패";
+        status.textContent = ({connected: "연결됨", draining: "연결 해제 중", unavailable: "서버에 접속할 수 없습니다.", identity_mismatch: "서버 인증서를 확인할 수 없습니다.", registration_rejected: "상대 서버에서 연결을 거부했습니다."})[result.state] || "상태 확인 실패";
         rows[index].dataset.state = result.state;
       } catch (error) {
         if (active && token === settingsToken) status.textContent = error.message;

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Preserved expired trash entries until an explicit, verified cleanup procedure exists. Trash records now bind to the moved object's device and inode identity, validate the recovery item before restore, and refuse service staging/trash paths as mutation targets.
+- Documented the Docker subnet and firewall mismatch that can make one peer direction fail while the host remains reachable. Installation guidance now requires checking the application network in both directions.
+
 ## Unreleased developer preview
 
 - Add confirmed file/folder rename and delete actions for explicitly configured writable shares, with path containment, symlink rejection and destination collision protection.
