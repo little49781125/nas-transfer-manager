@@ -44,5 +44,5 @@ go vet ./...
 node --check cmd/ntm/web/app.js
 ```
 
-두 로컬 Docker 노드 시험은 양방향 복사, 1MiB 지점 중단·재개, 독립 SHA-256, 수정 시각, 기존 대상 보호, 노드 재시작, 연결 복구 및 자원 정리를 확인합니다. 최신 결과는 [84da7f9 실행 기록](evidence/local-pair-84da7f9.md)입니다. 이 결과를 실제 NAS 성공으로 간주하지 않습니다.
+두 로컬 Docker 노드 시험은 양방향 복사, 1MiB 지점 중단·재개, 독립 SHA-256, 수정 시각, 기존 대상 보호, 노드 재시작, 연결 복구 및 자원 정리를 확인합니다. 최신 결과는 [84da7f9 양방향 실행 기록](evidence/local-pair-84da7f9.md)과 [84da7f9 새 설치 실행 기록](evidence/local-clean-install-84da7f9.md)입니다. 이 결과를 실제 NAS 성공으로 간주하지 않습니다.
 
