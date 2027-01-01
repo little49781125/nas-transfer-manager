@@ -286,6 +286,7 @@ func (n *node) removePeer(id, fingerprint, origin string) (int, error) {
 	delete(n.origins, id)
 	delete(n.peerOrigins, id)
 	delete(n.peerNextOrigin, id)
+	delete(n.originBackoff, id)
 	delete(n.peerIDs, info.Fingerprint)
 	delete(n.peerInfo, id)
 	delete(n.peerCerts, id)

@@ -231,6 +231,38 @@ func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
 	}
 }
 
+func TestChunkReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "chunk.txt"), []byte("internal path fallback"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{"https://127.0.0.1:1", primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "chunk.txt"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := a.sourceChunk(context.Background(), ref, meta, 0, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || string(data) != "internal path fallback" {
+		t.Fatalf("fallback chunk = %q, err=%v", data, err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID]["https://127.0.0.1:1"]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("failed origin was not temporarily disabled")
+	}
+}
+
 func TestEndpointIdentityPreservesLegacySinglePathAndPinsAlternates(t *testing.T) {
 	legacy := endpointIdentity("node", "https://127.0.0.1:8443", nil, strings.Repeat("a", 64))
 	if legacy != shaHex([]byte("ntm-source-v1\nnode\nhttps://127.0.0.1:8443\n"+strings.Repeat("a", 64))) {

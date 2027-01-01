@@ -144,13 +144,34 @@ func (n *node) sourceChunk(ctx context.Context, ref sourceRef, meta fileMeta, of
 	q := sourceQuery(ref)
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("version", meta.Version)
-	r, err := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/chunk?"+q.Encode(), nil, nil, sourceIdentity)
-	if err != nil {
+	var r *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		r, err = n.requestPinned(ctx, ref.Node, "GET", "/peer/source/chunk?"+q.Encode(), nil, nil, sourceIdentity)
+		if err == nil {
+			break
+		}
+		// Chunk reads are idempotent. If one advertised internal path is
+		// temporarily unreachable, use the next path once. Never apply this
+		// fallback to mutations or to a completed HTTP response.
+		if attempt == 0 && n.transferParallelism(ref.Node) > 1 {
+			continue
+		}
 		return nil, err
 	}
 	defer r.Body.Close()
 	if r.StatusCode == http.StatusServiceUnavailable {
-		return nil, errPeerUnavailable
+		if n.transferParallelism(ref.Node) > 1 {
+			fallback, fallbackErr := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/chunk?"+q.Encode(), nil, nil, sourceIdentity)
+			if fallbackErr == nil {
+				r.Body.Close()
+				r = fallback
+				defer r.Body.Close()
+			}
+		}
+		if r.StatusCode == http.StatusServiceUnavailable {
+			return nil, errPeerUnavailable
+		}
 	}
 	want := min(chunkSize, meta.Size-offset)
 	if r.StatusCode != 200 || r.ContentLength != want {

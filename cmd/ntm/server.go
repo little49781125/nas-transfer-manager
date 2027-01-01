@@ -42,6 +42,7 @@ type node struct {
 	origins         map[string]string
 	peerOrigins     map[string][]string
 	peerNextOrigin  map[string]uint64
+	originBackoff   map[string]map[string]time.Time
 	peerIDs         map[string]string
 	auth            *adminAuth
 	tls             *tls.Config
@@ -63,6 +64,8 @@ type node struct {
 
 var errPeerIdentity = errors.New("peer certificate verification failed")
 var errPeerUnavailable = errors.New("peer connection temporarily unavailable")
+
+const originBackoffDuration = 15 * time.Second
 
 func connectionError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
@@ -138,7 +141,7 @@ func openNode(cfg config) (*node, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid peer CA certificates")
 	}
-	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64),
+	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64), originBackoff: make(map[string]map[string]time.Time),
 		peers: make(map[string]*http.Client), peerIDs: make(map[string]string), auth: auth,
 		peerInfo: make(map[string]peerConfig), trustPool: pool, baseTrustPool: pool,
 		peerInFlight: make(map[string]int), peerCerts: make(map[string]*x509.Certificate), peerDraining: make(map[string]bool),
@@ -242,9 +245,22 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	}
 	origin := n.origins[peer]
 	if candidates := n.peerOrigins[peer]; len(candidates) > 0 {
-		index := n.peerNextOrigin[peer] % uint64(len(candidates))
+		start := n.peerNextOrigin[peer] % uint64(len(candidates))
 		n.peerNextOrigin[peer]++
-		origin = candidates[index]
+		now := time.Now()
+		for step := range len(candidates) {
+			candidate := candidates[(int(start)+step)%len(candidates)]
+			if until := n.originBackoff[peer][candidate]; until.After(now) {
+				continue
+			}
+			origin = candidate
+			break
+		}
+		// If every path is cooling down, probe the next path anyway instead of
+		// turning a temporary outage into a permanent connection failure.
+		if origin == "" {
+			origin = candidates[start]
+		}
 	}
 	if client != nil {
 		if n.peerInFlight == nil {
@@ -325,12 +341,34 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	req.Header.Set("X-NTM-Target", peer)
 	response, err := client.Do(req)
 	if err != nil {
+		n.markOriginFailure(peer, origin)
 		cancel()
 		return nil, connectionError(ctx, err)
 	}
+	n.clearOriginFailure(peer, origin)
 	response.Body = peerBody{response.Body, func() { cancel(); release() }}
 	attached = true
 	return response, nil
+}
+
+func (n *node) markOriginFailure(peer, origin string) {
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	if n.originBackoff[peer] == nil {
+		n.originBackoff[peer] = make(map[string]time.Time)
+	}
+	n.originBackoff[peer][origin] = time.Now().Add(originBackoffDuration)
+}
+
+func (n *node) clearOriginFailure(peer, origin string) {
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	if paths := n.originBackoff[peer]; paths != nil {
+		delete(paths, origin)
+		if len(paths) == 0 {
+			delete(n.originBackoff, peer)
+		}
+	}
 }
 
 func (n *node) peerJSON(ctx context.Context, peer, method, path string, input, output any) error {
