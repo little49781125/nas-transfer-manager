@@ -63,8 +63,24 @@ The diagnostic curl used `-k` only for the host-side check because the new
 self-signed certificate was not in the PC trust store. The application itself
 continues to use its pinned mutual-TLS identity and certificate SAN checks.
 
-## Not yet measured
+## Persistent remu network correction
 
-Aggregate large-file throughput, NIC counter distribution and the 1.5–2x speed
-target still need a dedicated synthetic transfer measurement. No user file was
-used for that measurement.
+The first remu app network was `172.18.0.0/16`, while DSM's existing
+forwarding allow rule covered `172.29.240.0/28`. This caused remu's app-side
+peer status to remain unavailable even though a host-side curl worked. The
+remu app was moved to the existing dedicated `172.29.240.0/28` network and
+recreated once as `ntm-app-remu-multilan-final-20270101` with the same volume,
+image, ports, UID/GID and security limits. The old app remained stopped. The
+new container's configured network is the allowed network, so a later restart
+does not return to the blocked subnet. The old network name was restored as
+an empty `172.18.0.0/16` rollback network for retained old containers.
+
+## Synthetic read measurement
+
+Three reads were made for each single path and three with the two paths in
+parallel using `received/proof-7adf39c82061/from-remu/source-remu.bin` (16 MiB
++ 17 bytes). Every run read 17 chunks and independently recomputed SHA-256.
+The single `.237` median was 46.426 MiB/s, single `.238` median was 50.501
+MiB/s, and the two-path median was 53.407 MiB/s. The two-path result was about
+1.06x the faster single path, below the 1.5–2x engineering target. Detailed
+values are in `MULTI_LAN_SPEED_20270101.md`; no user file was used.
