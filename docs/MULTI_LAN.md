@@ -81,6 +81,14 @@ performance claim is made. A whole-file single-stream copy is a useful
 benchmark baseline, but it cannot replace checkpoints for an interrupted
 transfer unless a resumable HTTP range protocol is separately verified.
 
+The local comparison harness is `go test -buildvcs=false ./cmd/ntm -run
+TestTransferMethodComparison -count=1 -v`. On the development PC it measured
+one cached loopback sample at 264.10 MiB/s for individual 1 MiB requests,
+307.94 MiB/s for 4 MiB range batches, and 402.79 MiB/s for a single stream.
+These numbers are not NAS measurements and are not a throughput guarantee;
+they show why the single stream is a useful baseline while range batching is
+the safer resumable optimization.
+
 The receiver does not choose a second interface after a request arrives. Each
 request is sent to the destination address selected by the sender, and the
 receiver's HTTPS listener accepts both bound addresses. Therefore the expected
