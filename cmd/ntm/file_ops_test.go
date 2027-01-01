@@ -182,6 +182,26 @@ func TestFileOpsCleanupExpiredTrashPreservesMalformedRecord(t *testing.T) {
 	}
 }
 
+func TestAutomaticPurgeRechecksRetention(t *testing.T) {
+	e, root := fileOpsExport(t)
+	if err := os.WriteFile(filepath.Join(root, "recent.txt"), []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := e.removePath("recent.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.mutationMu.Lock()
+	_, err = e.purgeTrashLocked(removed.TrashID, time.Now().UTC().Add(-trashRetention))
+	e.mutationMu.Unlock()
+	if !errors.Is(err, errPath) {
+		t.Fatalf("recent item accepted for automatic purge: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, trashDir, removed.TrashID+".item")); err != nil {
+		t.Fatal("recent item was removed", err)
+	}
+}
+
 func TestFileOpsPurgeTrashRemovesOnlyVerifiedItem(t *testing.T) {
 	e, root := fileOpsExport(t)
 	if err := os.WriteFile(filepath.Join(root, "gone.txt"), []byte("discard"), 0600); err != nil {

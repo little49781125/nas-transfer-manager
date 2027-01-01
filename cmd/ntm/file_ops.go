@@ -242,6 +242,12 @@ func (e *export) restorePath(id string) (fileMutationResult, error) {
 func (e *export) purgeTrash(id string) (fileMutationResult, error) {
 	e.mutationMu.Lock()
 	defer e.mutationMu.Unlock()
+	return e.purgeTrashLocked(id, time.Time{})
+}
+
+// A nonzero cutoff requires the record to remain expired under the same lock
+// as removal. Explicit user-requested deletion passes a zero cutoff.
+func (e *export) purgeTrashLocked(id string, cutoff time.Time) (fileMutationResult, error) {
 	if !e.cfg.Writable || !e.privateWriterDirectory(e.dir) || !validTrashID(id) {
 		return fileMutationResult{}, errPath
 	}
@@ -254,7 +260,7 @@ func (e *export) purgeTrash(id string) (fileMutationResult, error) {
 		return fileMutationResult{}, errPath
 	}
 	record, err := e.readTrashRecord(id)
-	if err != nil || record.ObjectID == "" {
+	if err != nil || record.ObjectID == "" || !cutoff.IsZero() && record.DeletedAt.After(cutoff) {
 		return fileMutationResult{}, errPath
 	}
 	itemPath := trashDir + "/" + id + ".item"
@@ -409,7 +415,10 @@ func (e *export) cleanupExpiredTrash(now time.Time) error {
 		// purgeTrash repeats the identity, type and path checks while holding
 		// the mutation lock, so a concurrent restore or tamper cannot turn this
 		// maintenance pass into an unsafe recursive delete.
-		if _, err := e.purgeTrash(id); err != nil && !os.IsNotExist(err) {
+		e.mutationMu.Lock()
+		_, err = e.purgeTrashLocked(id, cutoff)
+		e.mutationMu.Unlock()
+		if err != nil && !os.IsNotExist(err) {
 			return err
 		}
 	}
@@ -688,10 +697,6 @@ func (n *node) trashListHandler(w http.ResponseWriter, r *http.Request, local bo
 	e := n.getExport(share)
 	if e == nil || !e.cfg.Writable {
 		fail(w, http.StatusForbidden, "쓰기 가능한 공유를 선택하세요.")
-		return
-	}
-	if err := e.cleanupExpiredTrash(time.Now().UTC()); err != nil {
-		fail(w, http.StatusInternalServerError, "휴지통 정리 결과를 확인할 수 없습니다.")
 		return
 	}
 	result, err := e.listTrash()
