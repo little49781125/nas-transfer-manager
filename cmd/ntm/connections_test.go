@@ -234,6 +234,14 @@ func TestRangeBatchScalesWithFileSizeAndRAMBudget(t *testing.T) {
 	}
 }
 
+func TestRangeBatchHandlesLargestRepresentableFile(t *testing.T) {
+	n, _ := connectionNode(t, "large-budget")
+	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1", "https://127.0.0.2:1"}
+	if got := n.rangeBatchChunks("remote", maxFileSize); got != 128 {
+		t.Fatalf("largest file batch = %d chunks, want 128", got)
+	}
+}
+
 func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
 	a, _ := connectionNode(t, "node-a")
 	b, primary := connectionNode(t, "node-b")

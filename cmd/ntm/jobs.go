@@ -539,13 +539,13 @@ func (n *node) rangeBatchChunks(peer string, totalBytes int64) int {
 	if budgetChunks < parallel {
 		return 1
 	}
-	fileChunks := int((totalBytes + chunkSize - 1) / chunkSize)
+	fileChunks := (totalBytes + chunkSize - 1) / chunkSize
 	// Aim for roughly four rounds over the file. Small files therefore keep
 	// the old 4 MiB durable boundary, while multi-gigabyte files grow toward
 	// the 1 GiB wire-read ceiling instead of issuing thousands of tiny reads.
-	target := (fileChunks + parallel*4 - 1) / (parallel * 4)
+	target := (fileChunks + int64(parallel*4) - 1) / int64(parallel*4)
 	target = max(4, target)
-	return min(maxRangeChunks, min(target, max(1, budgetChunks/parallel)))
+	return int(min(int64(maxRangeChunks), min(target, int64(max(1, budgetChunks/parallel)))))
 }
 
 type fetchedRange struct {
@@ -725,7 +725,7 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		if item.Spec.MaxBytesPerSecond > 0 {
 			batch = 1
 		}
-		count := min(parallel*batch, int((remaining+chunkSize-1)/chunkSize))
+		count := int(min(int64(parallel*batch), (remaining+chunkSize-1)/chunkSize))
 		for index := 0; index < count; index++ {
 			if err := waitCopyPayload(ctx, min(chunkSize, remaining-int64(index)*chunkSize)); err != nil {
 				return err
