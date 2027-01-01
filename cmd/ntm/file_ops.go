@@ -438,3 +438,4 @@ func (n *node) trashListHandler(w http.ResponseWriter, r *http.Request, local bo
 	}
 	sendJSON(w, http.StatusOK, result)
 }
+

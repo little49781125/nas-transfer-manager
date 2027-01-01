@@ -90,3 +90,4 @@ Useful contributions include English UI/i18n, accessible file navigation, contai
 ## License
 
 Apache-2.0 for project code. Bundled and linked dependencies retain their own licenses; see [NOTICE](NOTICE) and [third-party notices](THIRD_PARTY_NOTICES.md). This project is not affiliated with Synology.
+

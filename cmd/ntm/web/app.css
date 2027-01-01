@@ -144,3 +144,4 @@ progress { width: 100%; accent-color: var(--accent); height: 6px; }
   .workspace { padding-top: 22px; }
   .files { min-height: 115px; max-height: 230px; }
 }
+

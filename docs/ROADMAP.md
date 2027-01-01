@@ -27,3 +27,4 @@ GitHub Issues and pull requests are the work tracker. This page records prioriti
 Metadata mapping, bounded concurrent transfers, large-directory indexing and measured multi-NIC optimization. File previews and archive creation or extraction are outside the current project scope. Safe moves must preserve originals when deletion safety cannot be proven.
 
 No automatic source deletion, ACL conversion, privileged-container fallback or whole-volume RW exposure is a roadmap shortcut.
+

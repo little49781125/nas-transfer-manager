@@ -355,3 +355,4 @@ func (e *export) cleanupCompleted(item job) error {
 	defer dir.Close()
 	return e.removeStageAlias(item.Spec.ID, item.Spec.destination())
 }
+

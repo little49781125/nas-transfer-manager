@@ -58,3 +58,4 @@ try {
     $password = $null
     Remove-Item Env:NTM_IMAGE,Env:NTM_DATA_VOLUME,Env:NTM_NODE_ID,Env:NTM_ORIGIN,Env:NTM_BIND_ADDRESS,Env:NTM_PORT -ErrorAction SilentlyContinue
 }
+

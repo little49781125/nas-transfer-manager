@@ -27,3 +27,4 @@
 - Initial public contributor, security, installation and release documentation.
 
 No stable release has been published. General Synology ACL-preserving writes and native macOS support are not completed. Media previews and archive tools remain outside the current scope; recoverable trash and restore are available on explicitly configured writable shares.
+

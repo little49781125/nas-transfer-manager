@@ -2036,3 +2036,4 @@ setInterval(refreshJobs, 1600);
 openWorkspace().catch(() => showLogin()).finally(() => {
   byId("sign-in").querySelector("button").disabled = false;
 });
+

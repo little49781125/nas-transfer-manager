@@ -145,3 +145,4 @@ func TestFileOpsTrashExpiryDirectory(t *testing.T) {
 		t.Fatal("expired directory trash remains")
 	}
 }
+

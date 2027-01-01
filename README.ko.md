@@ -70,3 +70,4 @@ Synology ACL 때문에 POSIX 권한이 다르게 보일 수 있습니다. 오류
 [기여 안내](CONTRIBUTING.md) · [버그/기능 제안](https://github.com/little49781125/nas-transfer-manager/issues/new/choose) · [보안 제보](SECURITY.md)
 
 프로젝트 코드는 Apache-2.0입니다. 외부 라이브러리는 각자의 라이선스를 따릅니다. Synology의 공식 제품이 아닙니다.
+
