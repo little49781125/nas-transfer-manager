@@ -250,11 +250,31 @@ func (n *node) sourceRange(ctx context.Context, ref sourceRef, meta fileMeta, of
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("count", strconv.Itoa(count))
 	q.Set("version", meta.Version)
-	r, err := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/range?"+q.Encode(), nil, nil, sourceIdentity)
+	var r *http.Response
+	var err error
+	for attempt := 0; attempt < 2; attempt++ {
+		r, err = n.requestPinned(ctx, ref.Node, "GET", "/peer/source/range?"+q.Encode(), nil, nil, sourceIdentity)
+		if err == nil {
+			if r.StatusCode != http.StatusServiceUnavailable || attempt == 1 || n.transferParallelism(ref.Node) <= 1 {
+				break
+			}
+			r.Body.Close()
+			continue
+		}
+		// Range reads are idempotent. If one advertised internal path is
+		// unreachable, try the next path once; mutations never use this.
+		if attempt == 0 && n.transferParallelism(ref.Node) > 1 {
+			continue
+		}
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer r.Body.Close()
+	if r.StatusCode == http.StatusServiceUnavailable {
+		return nil, errPeerUnavailable
+	}
 	if r.StatusCode == http.StatusNotFound {
 		return nil, errRangeUnsupported
 	}

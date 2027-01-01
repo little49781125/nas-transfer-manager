@@ -297,6 +297,39 @@ func TestChunkReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
 	}
 }
 
+func TestRangeReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
+	a, _ := connectionNode(t, "range-fallback-a")
+	b, primary := connectionNode(t, "range-fallback-b")
+	data := bytes.Repeat([]byte("range fallback\n"), int(4*chunkSize/int64(len("range fallback\n"))))
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "range-fallback.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{"https://127.0.0.1:1", primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "range-fallback.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 4, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || len(chunks) != 4 || !bytes.Equal(bytes.Join(chunks, nil), data) {
+		t.Fatalf("range fallback = %d chunks, err=%v", len(chunks), err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID]["https://127.0.0.1:1"]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("failed range origin was not temporarily disabled")
+	}
+}
+
 func TestRangeReadKeepsMiBCheckpointsButCoalescesWireReads(t *testing.T) {
 	a, _ := connectionNode(t, "range-a")
 	b, _ := connectionNode(t, "range-b")
