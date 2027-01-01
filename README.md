@@ -6,7 +6,7 @@
 
 NAS Transfer Manager is an independent, Docker-oriented web file manager for direct NAS-to-NAS copying. The same application runs on both devices: either web interface can browse the connected folders and control transfers.
 
-**Status: developer preview.** Core copy workflows work; general Synology ACL-preserving writes and a polished first-install experience are still being developed. The interface is currently Korean-first. English documentation and translation contributions are welcome. No stable release or prebuilt production image is promised yet.
+**Status: developer preview.** Core copy workflows work and a guided fresh Docker-volume installer is included. General Synology ACL-preserving writes, upgrades of existing installations and production hardening are still being developed. The interface is currently Korean-first. English documentation and translation contributions are welcome. No stable release or prebuilt production image is promised yet.
 
 ## What works
 
