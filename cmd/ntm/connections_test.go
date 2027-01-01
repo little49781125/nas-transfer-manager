@@ -265,6 +265,44 @@ func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
 	}
 }
 
+func TestFourOriginsReceiveRequests(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	var calls [3]atomic.Int32
+	origins := []string{primary.URL}
+	for i := range calls {
+		i := i
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls[i].Add(1)
+			b.handler().ServeHTTP(w, r)
+		}))
+		server.TLS = b.tls
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		origins = append(origins, server.URL)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = origins
+	a.peerMu.Unlock()
+	for range 8 {
+		var identity nodeIdentity
+		if err := a.peerJSON(context.Background(), b.cfg.NodeID, "GET", "/peer/identity", nil, &identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range calls {
+		if got := calls[i].Load(); got != 2 {
+			t.Fatalf("alternate %d received %d requests, want 2", i, got)
+		}
+	}
+}
+
 func TestChunkReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
 	a, _ := connectionNode(t, "node-a")
 	b, primary := connectionNode(t, "node-b")
