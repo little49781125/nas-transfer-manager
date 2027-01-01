@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Scaled resumable range reads with file size and the configured 16 MiB–4 GiB
+  RAM budget, while keeping durable checkpoints at 1 MiB. Failed idempotent
+  range reads now move to the next advertised private LAN path once.
+- Displayed live transfer speed in `MB/s`, including a clear `<0.01 MB/s` value
+  for very slow transfers, and published the reproducible Docker package
+  builder and tag-based archive loading instructions.
 - Preserved expired trash entries until an explicit, verified cleanup procedure exists. Trash records now bind to the moved object's device and inode identity, validate the recovery item before restore, and refuse service staging/trash paths as mutation targets.
 - Documented the Docker subnet and firewall mismatch that can make one peer direction fail while the host remains reachable. Installation guidance now requires checking the application network in both directions.
 - Added a fixed, configurable Docker bridge subnet to the Compose example and a two-node regression for remote folder rename, trash movement and restore.
