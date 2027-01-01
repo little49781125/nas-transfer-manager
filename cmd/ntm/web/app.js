@@ -1415,6 +1415,8 @@ async function loadConnectionSettings() {
     if (!active || token !== settingsToken) return;
     byId("local-identity").value = JSON.stringify(settings.identity, null, 2);
     byId("local-fingerprint").textContent = settings.identity.fingerprint;
+    const localOrigins = [settings.identity.origin, ...(Array.isArray(settings.identity.alternate_origins) ? settings.identity.alternate_origins : [])];
+    byId("local-paths").textContent = "전송 경로 " + localOrigins.length + "개" + (localOrigins.length > 1 ? " · 큰 파일을 나눠 보낼 수 있음" : "");
     byId("local-shares").textContent = "허용 공유 · " + settings.shares.map(share => share.id + (share.writable ? " (읽기·쓰기)" : " (읽기 전용)")).join(", ");
     const rows = settings.peers.map(peer => {
       const row = element("li", "");
@@ -1424,7 +1426,7 @@ async function loadConnectionSettings() {
       const summary = element("summary", "연결 정보");
       summary.setAttribute("aria-label", peer.id + " 연결 정보");
       const origins = [peer.origin, ...(Array.isArray(peer.alternate_origins) ? peer.alternate_origins : [])];
-      details.append(summary, ...origins.map((origin, index) => element("p", (index ? "추가 주소 · " : "기본 주소 · ") + origin, "job-detail")), element("p", "확인값 " + peer.fingerprint, "job-detail peer-fingerprint"));
+      details.append(summary, element("p", "전송 경로 " + origins.length + "개" + (origins.length > 1 ? " · 큰 파일을 나눠 보낼 수 있음" : ""), "job-detail"), ...origins.map((origin, index) => element("p", (index ? "추가 주소 · " : "기본 주소 · ") + origin, "job-detail")), element("p", "확인값 " + peer.fingerprint, "job-detail peer-fingerprint"));
       row.append(details);
       if (peer.removable) {
         const remove = element("button", "등록 해제", "quiet remove-peer");
