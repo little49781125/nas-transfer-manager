@@ -31,7 +31,8 @@ def run(image):
     endpoint=['--host','npipe:////./pipe/dockerDesktopLinuxEngine'] if os.name=='nt' else []
     run=secrets.token_hex(6);project='ntm-smoke-'+run;volume='ntm-smoke-data-'+run;port=free_port()
     secret=secrets.token_hex(24);origin='https://127.0.0.1:'+str(port);node='local-'+run
-    env=dict(os.environ,NTM_IMAGE=image,NTM_DATA_VOLUME=volume,NTM_NODE_ID=node,NTM_ORIGIN=origin,NTM_BIND_ADDRESS='127.0.0.1',NTM_PORT=str(port))
+    env=dict(os.environ,NTM_IMAGE=image,NTM_DATA_VOLUME=volume,NTM_NODE_ID=node,NTM_ORIGIN=origin,NTM_BIND_ADDRESS='127.0.0.1',NTM_PORT=str(port),
+             NTM_NETWORK_NAME=project+'-net',NTM_NETWORK_SUBNET='172.30.0.0/28')
     def cmd(*args,input=None,timeout=30):
         result=subprocess.run([docker,*endpoint,*args],input=input,capture_output=True,env=env,timeout=timeout)
         error=result.stderr.decode(errors='replace')[-2000:]

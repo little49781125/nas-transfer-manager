@@ -51,6 +51,8 @@ Open the origin configured in `node.env`, verify the certificate and log in. The
 
 Each node needs its own ID, private data volume, HTTPS identity and reachable LAN origin. A peer's `127.0.0.1` is not the other NAS. Keep the service bound to the intended LAN IP and restricted to a trusted network. Verify routing/firewall reachability without disabling the firewall.
 
+The Compose file now declares the application bridge explicitly. Before starting on a NAS, set `NTM_NETWORK_NAME` and `NTM_NETWORK_SUBNET` in `node.env` to the dedicated network and narrow subnet already allowed by that NAS's firewall. Do not accept a random Compose subnet: inspect the network and confirm that only the intended app containers are attached, then start the app.
+
 In the web interface, exchange the public registration information and confirm the complete certificate fingerprints. Register each direction, then verify remote folder listing. Never exchange TLS private keys or database backups as pairing data.
 
 Connecting a real share is an explicit deployment decision. Begin with a dedicated read-only test share and minimum UID/group access; follow [Synology notes](SYNOLOGY.md). This example intentionally mounts no host share, homes, whole volume or Docker socket.

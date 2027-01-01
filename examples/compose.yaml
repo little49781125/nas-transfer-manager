@@ -39,6 +39,16 @@ services:
     command: [-config, /data/node/config/node.json]
     ports:
       - '${NTM_BIND_ADDRESS:-127.0.0.1}:${NTM_PORT:-8543}:8443'
+networks:
+  # Keep the application network explicit. On a NAS, set this subnet to the
+  # narrow range already permitted by the DSM firewall; never rely on a random
+  # Compose-created subnet.
+  default:
+    name: ${NTM_NETWORK_NAME:-ntm-private}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${NTM_NETWORK_SUBNET:-172.30.0.0/28}
 volumes:
   appdata:
     external: true
