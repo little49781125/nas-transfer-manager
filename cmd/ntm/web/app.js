@@ -486,6 +486,14 @@ function size(bytes) {
   return (bytes / unit).toFixed(1) + labels[unit];
 }
 
+// Transfer rates are calculated internally in bytes/second. Show users the
+// network-friendly decimal megabit unit without changing the persisted rate.
+function bitRate(bytesPerSecond) {
+  const value = Math.max(0, Number(bytesPerSecond) || 0) * 8 / 1000000;
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return value.toFixed(digits).replace(/\.0+$/, "") + " Mb/s";
+}
+
 function clearFileSelection(panel) {
   panel.selection = null;
   panel.selected.clear(); panel.anchor = null;
@@ -949,7 +957,7 @@ function transferRateText(job) {
   const rate = job.bytes_per_second, total = job.source_meta?.size, done = job.bytes;
   if (!["running", "receiving"].includes(job.state) || !Number.isFinite(rate) || rate <= 0 ||
       !Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done >= total) return "";
-  return " · 현재 " + (rate < 1 ? "1 B/s 미만" : size(Math.round(rate)) + "/s");
+  return " · 현재 " + (rate < 1 ? "1 B/s 미만" : bitRate(rate));
 }
 
 function renderJobs() {
@@ -1013,7 +1021,7 @@ function renderJobs() {
     row.append(heading, element("p", size(job.bytes) + " / " + size(job.source_meta.size) + rate, "job-detail"), progress);
     const estimate = transferEstimate(job);
     if (estimate) row.append(element("p", estimate, "job-detail transfer-estimate"));
-    if (job.spec.max_bytes_per_second > 0) row.append(element("p", "설정 속도 · " + size(job.spec.max_bytes_per_second) + "/s", "job-detail copy-rate-detail"));
+    if (job.spec.max_bytes_per_second > 0) row.append(element("p", "설정 속도 · " + bitRate(job.spec.max_bytes_per_second), "job-detail copy-rate-detail"));
     row.append(element("p", nodeLabel(job.spec.target_node) + " / " + shareLabel({id:job.spec.target_share}) + " / " +
       (job.spec.target_path && job.spec.target_path !== "." ? job.spec.target_path + "/" : "") + job.spec.name, "job-detail"));
     if (job.reason) row.append(element("p", job.reason, "job-detail"));
@@ -1856,7 +1864,7 @@ async function prepareCopy(plan) {
   finally { copyPending = false; copyAbort = null; updateCopy(); }
   if (plan.items.length === 1) { await submitCopyPlan(plan); return; }
   copyPlan = plan;
-  byId("copy-destination").textContent = plan.items.length + "개 → " + plan.node + " / " + plan.share + " / " + (plan.path === "." ? "" : plan.path) + " · 속도 " + (plan.rate ? size(plan.rate) + "/s" : "제한 없음");
+  byId("copy-destination").textContent = plan.items.length + "개 → " + plan.node + " / " + plan.share + " / " + (plan.path === "." ? "" : plan.path) + " · 속도 " + (plan.rate ? bitRate(plan.rate) : "제한 없음");
   byId("copy-preview").replaceChildren(...plan.items.map(item=>element("li",(item.directory ? "폴더 · " : "파일 · ")+item.path)));
   byId("copy-confirmation").hidden = false;
   byId("copy-confirm").focus();
