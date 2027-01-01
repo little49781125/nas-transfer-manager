@@ -20,7 +20,7 @@ On Windows use `scripts/run-local.ps1`; on Linux use `sh scripts/run-local.sh`. 
 
 For a Synology NAS, first check that your model supports DSM's Container Manager package and install it through Package Center. The following steps require a terminal with permission to use Docker. Run `docker info` and `docker compose version` first; if either fails, resolve access before continuing. These commands describe a **new disposable installation**, not an update to an existing app. Synology also documents its [Container Manager project screen](https://kb.synology.com/en-global/DSM/help/ContainerManager/docker_project), but the initialization command below must complete successfully before starting the app.
 
-The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. This older preview still includes text preview and does not contain the current UI changes. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
+The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manager/releases/tag/v0.1.0-alpha) includes a prebuilt Linux amd64 Docker image and a checksum. The current development preview excludes photo, video, PDF and text previews and archive tools. If you download it, verify the ZIP and follow its `START-HERE.md` or `START-HERE.ko.md`. Use the commands below when building from source. There is no supported registry image yet:
 
 ```sh
 docker build -t ntm:local .
@@ -35,6 +35,8 @@ docker volume create --label org.ntm.purpose=developer-preview YOUR_NEW_VOLUME_N
 ```
 
 Set `NTM_DATA_VOLUME` to the same name in `examples/node.env`. For a local preview keep the loopback bind/origin. The following Bash example reads the new application password without displaying or storing it in an environment file. Prepare Docker permissions separately; do not mix a sudo-password reader into this pipe.
+
+Set `NTM_NETWORK_NAME` to a unique Docker network name when multiple previews share one host. Set `NTM_NETWORK_SUBNET` to a free private subnet that does not overlap the LAN or another Docker network. The default is `172.30.0.0/28`. On a NAS, allow only this app subnet to reach the peer HTTPS port in the firewall; verify the actual assigned subnet before registering a peer.
 
 ```bash
 read -r -s -p 'New application password (12+ characters): ' ntm_demo_password

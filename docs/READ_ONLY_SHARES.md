@@ -2,7 +2,7 @@
 
 [한국어](READ_ONLY_SHARES.ko.md) · [Installation](INSTALLATION.md)
 
-This is a fresh **test installation**, not an upgrade or migration. Do not initialize an existing app volume or change a production share's ACL. The current preview does not automatically connect all DSM shares, support general ACL-preserving writes, or implement file rename and deletion. A PC Docker test has verified listing two synthetic bind-mounted folders and rejecting writes; this is not validation of arbitrary DSM permissions.
+This is a fresh **test installation**, not an upgrade or migration. Do not initialize an existing app volume or change a production share's ACL. The current preview does not automatically connect all DSM shares or support general ACL-preserving writes. File/folder rename and recoverable trash/restore are available only on explicitly configured writable shares. A PC Docker test has verified listing two synthetic bind-mounted folders and rejecting writes; this is not validation of arbitrary DSM permissions.
 
 Build `ntm:local` as described in [installation](INSTALLATION.md). Choose two separate test-share paths, a new unique Docker volume and a new container name; confirm `docker info`, `docker volume ls` and `docker ps -a` work and that the names are unused. Do not use an entire volume, `homes`, a system folder or an existing app volume. `--mount` must point to existing directories, and the service UID/GID 61042 must have read permission without modifying existing ACLs.
 

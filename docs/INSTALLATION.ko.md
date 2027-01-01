@@ -37,6 +37,8 @@
    - `NTM_DATA_VOLUME`: 기존에 사용한 적이 없는 새 이름. 예: `ntm-preview-a`
    - `NTM_NODE_ID`: 이 서버를 구분할 이름. 예: `preview-a`
    - `NTM_ORIGIN`, `NTM_BIND_ADDRESS`, `NTM_PORT`: 처음 PC에서 시험할 때는 예제의 로컬 주소와 포트를 유지합니다.
+   - `NTM_NETWORK_NAME`: 여러 설치가 같은 Docker 호스트를 쓸 때 겹치지 않는 이름. 예: `ntm-preview-a-net`
+   - `NTM_NETWORK_SUBNET`: LAN이나 다른 Docker 네트워크와 겹치지 않는 사설 대역. 기본값은 `172.30.0.0/28`입니다. NAS 방화벽에서 허용할 대역과 같아야 합니다.
 3. 비밀번호는 이 파일에 적지 않습니다. `docker volume ls`를 확인해 사용할 이름이 이미 있으면 다른 새 이름을 고릅니다. Docker 연결이나 권한 오류가 나면 이름이 없는 것으로 판단하지 말고 중단합니다.
 4. 아래의 `ntm-preview-a`를 **2번에서 정한 새 이름**으로 바꾸어 생성합니다. 실행 전에 다른 데이터가 들어 있는 이름이 아닌지 다시 확인하세요.
 

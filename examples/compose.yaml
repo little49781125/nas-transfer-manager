@@ -43,3 +43,14 @@ volumes:
   appdata:
     external: true
     name: ${NTM_DATA_VOLUME:?Create a new private named volume first}
+
+# Keep the app-to-app network predictable. Pick a free private subnet that is
+# allowed by the NAS firewall on both nodes. Do not overlap the LAN or Docker
+# networks already in use on the host.
+networks:
+  default:
+    name: ${NTM_NETWORK_NAME:-ntm-private}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${NTM_NETWORK_SUBNET:-172.30.0.0/28}

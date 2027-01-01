@@ -235,7 +235,25 @@ def run(image, disconnect_network=False):
                             headers={'X-NTM-Target-Identity': target['pin']})
                 query = urllib.parse.urlencode(dict(node=target['id'], share='received', path='copies/source.bin', source_identity=target['pin']))
                 assert hashlib.sha256(api.request('/api/download?' + query, raw=True)).hexdigest() == source['sha256']
+                # Control the destination from the opposite server, including trash listing.
+                front = source['api']
+                headers = {'X-NTM-Target-Identity': source['api'].get('/api/uploads/target', node=target['id'])['receiver_identity']}
+                location = dict(node=target['id'], share='received')
+                def change(action, **fields):
+                    return front.request('/api/files/' + action, dict(location, **fields), headers=headers)
+                def trash():
+                    return front.request('/api/trash?' + urllib.parse.urlencode(location), headers=headers)
+                assert not trash()
+                assert change('rename', path='copies', new_name='보관')['path'] == '보관'
+                removed = change('remove', path='보관')
+                rows = trash()
+                assert len(rows) == 1 and rows[0]['id'] == removed['trash_id'] and rows[0]['original_path'] == '보관'
+                assert change('restore', trash_id=removed['trash_id']) == removed
+                assert not trash()
+                assert change('rename', path='보관', new_name='copies')['path'] == 'copies'
+                assert hashlib.sha256(api.request('/api/download?' + query, raw=True)).hexdigest() == source['sha256']
                 proofs.append(dict(source=source['id'], target=target['id'], job_id=jid, bytes=len(source['data']),
+                    remote_folder_rename_trash_restore=True,
                     paused_bytes=paused['bytes'], resumed_at=done['resumed_at'], independent_sha256=source['sha256'],
                     receiver_sha256=done['received_sha256'], modification_time=STAMP, existing_target_409=True))
             restart()
