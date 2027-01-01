@@ -1,7 +1,9 @@
 # Internal multi-LAN transfer
 
-NAS Transfer Manager can use up to three additional **private IP** HTTPS
-origins for large-file chunk requests. It is application-level striping. It is
+NAS Transfer Manager can use an additional **private IP** HTTPS origin for the
+second LAN on the current remu/ramu hardware. The implementation also accepts
+more alternate origins for future hardware, but this project does not require
+or claim a test of three or more physical LANs. It is application-level striping. It is
 not SMB Multichannel, link aggregation, policy-routing setup, or a promise of
 2 Gbps.
 
@@ -56,7 +58,7 @@ DSM routing, bonding or firewall defaults as part of this feature.
 
 ## Speed target
 
-For a large synthetic file, the engineering target is **at least 1.5x the
+For a large synthetic file on the two-LAN target, the engineering target is **at least 1.5x the
 single-path throughput**, with **2x as the upper goal** when both links, the
 switch and the disks have spare capacity. This is a target, not a guarantee.
 Report the median of three single-path and three two-path runs with the same
