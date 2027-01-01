@@ -490,6 +490,7 @@ function size(bytes) {
 // megabyte unit users see for file sizes without changing the persisted rate.
 function byteRate(bytesPerSecond) {
   const value = Math.max(0, Number(bytesPerSecond) || 0) / 1048576;
+  if (value < 0.01) return "<0.01 MB/s";
   const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
   return value.toFixed(digits).replace(/\.0+$/, "") + " MB/s";
 }
@@ -957,7 +958,7 @@ function transferRateText(job) {
   const rate = job.bytes_per_second, total = job.source_meta?.size, done = job.bytes;
   if (!["running", "receiving"].includes(job.state) || !Number.isFinite(rate) || rate <= 0 ||
       !Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done >= total) return "";
-  return " · 현재 " + (rate < 1 ? "1 B/s 미만" : byteRate(rate));
+  return " · 현재 " + byteRate(rate);
 }
 
 function renderJobs() {
