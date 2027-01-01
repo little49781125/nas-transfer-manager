@@ -146,6 +146,41 @@ func TestInitializationRejectsOverlapAndWeakPasswordBeforeCreatingNode(t *testin
 	}
 }
 
+func TestInitializationUsesOneGiBTransferBufferByDefaultAndCapsAtFourGiB(t *testing.T) {
+	input := initializationFixture(t)
+	result, err := initializeNode(input, []byte("synthetic initialization password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(result.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TransferBufferMiB != defaultTransferBufferMiB {
+		t.Fatalf("default transfer buffer = %d MiB, want %d MiB", cfg.TransferBufferMiB, defaultTransferBufferMiB)
+	}
+
+	tooLarge := initializationFixture(t)
+	tooLarge.TransferBufferMiB = maxTransferBufferMiB + 1
+	if _, err := initializeNode(tooLarge, []byte("synthetic initialization password")); err == nil {
+		t.Fatal("transfer buffer above 4 GiB was accepted")
+	}
+
+	maxed := initializationFixture(t)
+	maxed.TransferBufferMiB = maxTransferBufferMiB
+	maxResult, err := initializeNode(maxed, []byte("synthetic initialization password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxCfg, err := loadConfig(maxResult.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if maxCfg.TransferBufferMiB != maxTransferBufferMiB {
+		t.Fatalf("maximum transfer buffer = %d MiB, want %d MiB", maxCfg.TransferBufferMiB, maxTransferBufferMiB)
+	}
+}
+
 func TestIncompleteInitializationAndExclusiveFileCreation(t *testing.T) {
 	input := initializationFixture(t)
 	result, err := initializeNode(input, []byte("synthetic initialization password"))
