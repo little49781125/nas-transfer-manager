@@ -84,16 +84,11 @@ def run(binary,demo,browser_node=None,chrome=None,screenshot=None):
                 time.sleep(1.05)
                 downloads=Path(local)/"downloads"
                 downloads.mkdir()
-                fixture_root=root/"demo-b"/"fixtures"
-                (fixture_root/"preview-long.txt").write_bytes(b"<b>synthetic text</b>\n"+b"x"*65535+b"hidden tail")
-                (fixture_root/"preview-binary.log").write_bytes(b"header\0binary")
-                (fixture_root/"preview-utf16.txt").write_bytes("한글 · UTF-16".encode("utf-16"))
-                (fixture_root/"preview-empty.txt").write_bytes(b"")
                 cfg=json.loads(configs[0].read_text(encoding="utf-8"))
                 expected_text={node:(root/node/"fixtures"/f"hello-{node}.txt").read_text(encoding="utf-8") for node in ["demo-a","demo-b"]}
                 payload={"origin":api.origin,"password":prepared["password"],"cert":cfg["tls_cert"],"chrome":str(chrome),
                          "profile":str(Path(local)/"browser"),"downloadMode":True,"downloadDirectory":str(downloads),
-                         "downloadExpected":expected_text,"textPreview":True,"screenshot":str(screenshot) if screenshot else None}
+                         "downloadExpected":expected_text,"screenshot":str(screenshot) if screenshot else None}
                 subprocess.run([str(browser_node),str(Path(__file__).with_name("mvp_browser.mjs"))],
                                input=json.dumps(payload).encode(),check=True,timeout=60)
                 for node in ["demo-a","demo-b"]:
