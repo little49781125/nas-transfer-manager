@@ -193,7 +193,10 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testing.T) {
 	n, _ := connectionNode(t, "parallel-node")
 	for _, count := range []int{1, 2, 3, 4, 5} {
-		want := min(count, 4)
+		want := 1
+		if count > 1 {
+			want = min(count*2, 8)
+		}
 		origins := make([]string, count)
 		for index := range origins {
 			origins[index] = fmt.Sprintf("https://127.0.0.%d:1", index+1)
