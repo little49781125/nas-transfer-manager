@@ -259,7 +259,14 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		}
 		return nil, errors.New("peer is not registered")
 	}
-	release := sync.OnceFunc(func() { n.peerMu.Lock(); n.peerInFlight[peer]--; n.peerMu.Unlock() })
+	release := sync.OnceFunc(func() {
+		n.peerMu.Lock()
+		n.peerInFlight[peer]--
+		if n.peerInFlight[peer] == 0 && n.peerDraining[peer] {
+			delete(n.peerDraining, peer)
+		}
+		n.peerMu.Unlock()
+	})
 	attached := false
 	defer func() {
 		if !attached {
@@ -418,7 +425,14 @@ func (n *node) peer(w http.ResponseWriter, r *http.Request, next http.HandlerFun
 		fail(w, http.StatusForbidden, "등록된 노드 인증서가 필요합니다.")
 		return
 	}
-	defer func() { n.peerMu.Lock(); n.peerInFlight[id]--; n.peerMu.Unlock() }()
+	defer func() {
+		n.peerMu.Lock()
+		n.peerInFlight[id]--
+		if n.peerInFlight[id] == 0 && n.peerDraining[id] {
+			delete(n.peerDraining, id)
+		}
+		n.peerMu.Unlock()
+	}()
 	next(w, r)
 }
 
@@ -627,4 +641,3 @@ func (n *node) handler() http.Handler {
 		mux.ServeHTTP(w, r)
 	})
 }
-

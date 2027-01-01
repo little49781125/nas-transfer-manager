@@ -1433,6 +1433,26 @@ async function loadConnectionSettings() {
             if (await refreshNodesAfterPeerChange(epoch) && !byId("connection-settings").hidden) await loadConnectionSettings();
           } catch (error) {
             if (!active || epoch !== loginEpoch) return;
+            // A running request may briefly drain before the registration can
+            // be removed.  Finish that second confirmation automatically;
+            // users should not have to press the same button twice.
+            if (error.message.includes("새 통신을 차단했습니다")) {
+              notice.textContent = "진행 중인 연결을 마무리하는 중입니다.";
+              let drained = false;
+              for (let attempt = 0; attempt < 20 && active && epoch === loginEpoch; attempt++) {
+                await new Promise(resolve => setTimeout(resolve, 250));
+                const state = await api(pathURL("/api/peers/status", { node: peer.id }));
+                if (state.state === "connected") { drained = true; break; }
+                if (state.state !== "draining") break;
+              }
+              if (drained) {
+                await api("/api/peers/remove", {id: peer.id, fingerprint: peer.fingerprint, origin: peer.origin});
+                if (!active || epoch !== loginEpoch) return;
+                notice.textContent = peer.id + " 서버 등록을 해제했습니다. 상대 서버의 등록은 해당 서버에서 관리하세요.";
+                if (await refreshNodesAfterPeerChange(epoch) && !byId("connection-settings").hidden) await loadConnectionSettings();
+                return;
+              }
+            }
             notice.textContent = error.message;
             confirmed = false;
             remove.textContent = "등록 해제";
