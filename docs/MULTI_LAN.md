@@ -52,7 +52,7 @@ separate maintenance task if a certificate rotation is required.
 
 The sender opens a bounded number of independent chunk requests and selects
 registered origins round-robin. With two or more registered origins it keeps
-up to two chunk requests in flight per origin (up to eight total); a single
+up to four chunk requests in flight per origin (up to eight total); a single
 origin remains serial. This is request pipelining, not SMB Multichannel.
 Measure
 the real result with synthetic files and record switch counters, both NAS NIC

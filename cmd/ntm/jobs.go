@@ -496,8 +496,8 @@ func (s *jobStore) copy(ctx context.Context, item *job) error {
 const copyProgressSaveInterval = 2 * time.Second
 
 // A peer with multiple advertised origins can serve independent chunks over
-// separate TCP connections. Use two in-flight chunks per advertised path so
-// each NIC can have more than one request outstanding (SMB multichannel also
+// separate TCP connections. Use four in-flight chunks per advertised path so
+// each NIC can have several requests outstanding (SMB multichannel also
 // pipelines requests). Keep the fan-out bounded so a large file does not turn
 // a peer with many advertised paths into an unbounded request pool. A single
 // path remains serial, which preserves the low-overhead fallback case.
@@ -514,7 +514,7 @@ func (n *node) transferParallelism(peer string) int {
 	if paths == 1 {
 		return 1
 	}
-	return min(paths*2, 8)
+	return min(paths*4, 8)
 }
 
 type fetchedChunk struct {

@@ -195,7 +195,7 @@ func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testi
 	for _, count := range []int{1, 2, 3, 4, 5} {
 		want := 1
 		if count > 1 {
-			want = min(count*2, 8)
+			want = min(count*4, 8)
 		}
 		origins := make([]string, count)
 		for index := range origins {
