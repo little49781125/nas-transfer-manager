@@ -28,6 +28,8 @@ docker build -t ntm:local .
 
 The runtime uses UID/GID61042, a read-only root filesystem, no added capabilities, no Docker socket and a private data volume. Confirm that this numeric identity does not collide with a real account or another service on your host. Container setup and app must run one at a time against the data volume.
 
+If you want a guided fresh preview install, copy `examples/node.env.example` to `examples/node.env`, fill in the values, and run `scripts/install-preview.ps1` on Windows or `sh scripts/install-preview.sh` on Linux. The helper creates only a new named volume, refuses an existing volume, never pulls an image, and asks for the application password without writing it to the env file.
+
 Copy `examples/node.env.example` to `examples/node.env` and replace the volume name with a unique **new** name, such as `ntm-preview-a`. Choose a node ID such as `preview-a`; keep the example loopback address and port when testing on the same PC. No password belongs in this file. Run `docker volume ls` and verify that the name is unused: an inspect permission/connection error is not proof of absence. Create only that new named volume:
 
 ```sh

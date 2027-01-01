@@ -26,6 +26,8 @@
 /scripts/*
 !/scripts/run-local.ps1
 !/scripts/run-local.sh
+!/scripts/install-preview.ps1
+!/scripts/install-preview.sh
 !/tests/
 /tests/*
 !/tests/mvp_smoke.py
