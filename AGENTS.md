@@ -540,6 +540,10 @@ SHA-256 검증을 통과했다. 이전 앱 컨테이너는 롤백을 위해 삭�
 최대 8개로 제한된다. Docker 메모리 제한이 더 작으면 그 제한을 넘겨 사용할
 수 없으며, 새 range 방식의 NAS 실측 속도는 아직 미확인이다.
 
+미리보기 Compose는 `NTM_MEMORY_LIMIT` 기본 1GiB와 `NTM_GO_MEMORY_LIMIT`
+기본 768MiB를 사용하도록 조정했다. 이는 새 설치 템플릿에만 적용되며,
+이미 실행 중인 NAS 컨테이너의 메모리 제한을 자동 변경하지 않는다.
+
 `cmd/ntm/transfer_method_test.go`의 `TestTransferMethodComparison`은 같은
 합성 파일에 대해 1MiB 개별 요청·4MiB range 묶음·단일 스트림을 비교한다.
 개발 PC의 한 loopback 표본은 각각 264.10/307.94/402.79MiB/s였지만 캐시된

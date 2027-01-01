@@ -92,7 +92,7 @@ sh scripts/install-preview.sh
 
 두 내부 LAN 주소에 같은 포트를 공개하려면 `examples/compose.multilan.yaml`을 추가로 사용합니다. `NTM_PRIMARY_BIND_ADDRESS`와 `NTM_SECONDARY_BIND_ADDRESS`를 같은 NAS의 두 주소로 정한 뒤 `compose.yaml`과 이 파일을 함께 지정하세요. 두 번째 주소가 실제로 열려 있지 않으면 자동으로 속도가 올라가지 않습니다.
 
-전송용 RAM 상한은 새 노드 초기화 때 `-transfer-buffer-mib 16..4096`으로 정합니다. 기본값은 1024MiB(1GiB)이지만 실제로 그만큼 예약하지는 않습니다. Docker 메모리 제한이 256MiB라면 1GiB 설정을 그대로 사용할 수 없으므로, NAS의 남은 메모리와 다른 서비스 사용량을 먼저 확인하세요.
+전송용 RAM 상한은 새 노드 초기화 때 `-transfer-buffer-mib 16..4096`으로 정합니다. 기본값은 1024MiB(1GiB)이지만 실제로 그만큼 예약하지는 않습니다. 새 Compose 예시는 컨테이너 1GiB·Go 메모리 768MiB로 시작하지만, 기존 컨테이너의 제한은 자동으로 바꾸지 않습니다. NAS의 남은 메모리와 다른 서비스 사용량을 먼저 확인하세요.
 
 1. 첫 번째 서버에 로그인하고 **서버 연결 → 연결 정보 복사**를 누릅니다.
 2. 두 번째 서버에서 **서버 연결 → 연결 정보 붙여넣기**를 누릅니다.

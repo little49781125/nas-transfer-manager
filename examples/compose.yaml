@@ -6,12 +6,12 @@ x-runtime: &runtime
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   ipc: none
-  mem_limit: 256m
-  memswap_limit: 256m
+  mem_limit: ${NTM_MEMORY_LIMIT:-1g}
+  memswap_limit: ${NTM_MEMORY_LIMIT:-1g}
   cpu_shares: 128
   environment:
     GOMAXPROCS: '1'
-    GOMEMLIMIT: 128MiB
+    GOMEMLIMIT: ${NTM_GO_MEMORY_LIMIT:-768MiB}
     TMPDIR: /tmp
   tmpfs:
     - /tmp:rw,noexec,nosuid,nodev,size=16m,uid=61042,gid=61042,mode=0700

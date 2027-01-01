@@ -45,8 +45,9 @@ The transfer buffer is RAM, not disk space. New nodes use a 1 GiB safety
 budget by default and accept `-transfer-buffer-mib 16..4096` during
 initialization. This is an upper bound, not a reservation: the app does not
 fill the whole value, and its eight-request safety ceiling normally uses much
-less. The effective amount is also limited by the Docker container memory
-limit; a 256 MiB container cannot safely use a 1 GiB buffer. Raise the
+less. The preview Compose template now defaults to a 1 GiB container limit
+with a 768MiB Go heap limit, while an existing 256MiB container remains a
+256MiB container until it is deliberately changed. Raise an existing
 container limit only after checking free NAS memory and other services, and
 never treat the configured budget as proof that the NAS has that much free
 RAM.
