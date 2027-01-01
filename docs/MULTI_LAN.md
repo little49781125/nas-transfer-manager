@@ -54,7 +54,10 @@ The sender opens a bounded number of independent chunk requests and selects
 registered origins round-robin. A single origin remains the default. Measure
 the real result with synthetic files and record switch counters, both NAS NIC
 counters, CPU, disk throughput and the aggregate transfer rate. Do not change
-DSM routing, bonding or firewall defaults as part of this feature.
+DSM routing, bonding or firewall defaults as part of this feature. The first
+two-path synthetic read measurement is recorded in
+`docs/evidence/MULTI_LAN_SPEED_20270101.md`; it verified SHA-256 but did not
+reach the 1.5x target.
 
 ## Speed target
 
