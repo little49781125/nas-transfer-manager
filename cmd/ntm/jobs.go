@@ -514,35 +514,57 @@ func (n *node) transferParallelism(peer string) int {
 	if paths == 1 {
 		return 1
 	}
-	return min(paths*4, 8)
+	// A range response is maxRangeChunks*chunkSize bytes. Never let the
+	// configured RAM budget increase fan-out beyond the fixed eight-request
+	// safety ceiling; the budget only prevents an overly small setting from
+	// creating more in-flight data than the operator allowed.
+	budgetRequests := int(n.cfg.transferBufferBytes() / (maxRangeChunks * chunkSize))
+	if budgetRequests < 1 {
+		budgetRequests = 1
+	}
+	return min(paths*4, min(8, budgetRequests))
 }
 
-type fetchedChunk struct {
-	index int
-	data  []byte
-	err   error
+type fetchedRange struct {
+	index  int
+	chunks [][]byte
+	err    error
 }
 
 func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count int) ([][]byte, error) {
-	results := make(chan fetchedChunk, count)
-	for index := 0; index < count; index++ {
+	rangeCount := (count + maxRangeChunks - 1) / maxRangeChunks
+	results := make(chan fetchedRange, rangeCount)
+	for index := 0; index < count; index += maxRangeChunks {
 		index, chunkOffset := index, offset+int64(index)*chunkSize
+		parts := min(maxRangeChunks, count-index)
 		go func() {
-			data, err := s.node.sourceChunk(ctx, ref, meta, chunkOffset, sourceIdentity)
-			results <- fetchedChunk{index: index, data: data, err: err}
+			chunks, err := s.node.sourceRange(ctx, ref, meta, chunkOffset, parts, sourceIdentity)
+			if errors.Is(err, errRangeUnsupported) {
+				chunks = make([][]byte, parts)
+				for part := range parts {
+					chunks[part], err = s.node.sourceChunk(ctx, ref, meta, chunkOffset+int64(part)*chunkSize, sourceIdentity)
+					if err != nil {
+						break
+					}
+				}
+			}
+			results <- fetchedRange{index: index, chunks: chunks, err: err}
 		}()
 	}
 	chunks := make([][]byte, count)
-	for range count {
+	for range rangeCount {
 		result := <-results
 		if result.err != nil {
 			return nil, result.err
 		}
-		want := min(chunkSize, meta.Size-(offset+int64(result.index)*chunkSize))
-		if int64(len(result.data)) != want {
-			return nil, errors.New("source returned unexpected chunk length")
+		for part, data := range result.chunks {
+			index := result.index + part
+			want := min(chunkSize, meta.Size-(offset+int64(index)*chunkSize))
+			if int64(len(data)) != want {
+				return nil, errors.New("source returned unexpected chunk length")
+			}
+			chunks[index] = data
 		}
-		chunks[result.index] = result.data
 	}
 	return chunks, nil
 }
@@ -880,5 +902,6 @@ func (n *node) jobRoutes(admin, peer func(string, http.HandlerFunc)) {
 	peer("POST /peer/jobs/action", func(w http.ResponseWriter, r *http.Request) { action(w, r, true) })
 	peer("GET /peer/source/meta", n.serveSourceMeta)
 	peer("GET /peer/source/chunk", n.serveSourceChunk)
+	peer("GET /peer/source/range", n.serveSourceRange)
 	peer("GET /peer/source/tree", n.serveSourceTree)
 }

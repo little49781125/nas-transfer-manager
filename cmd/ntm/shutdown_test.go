@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,7 +139,7 @@ func TestGracefulShutdownCancelsActiveCopyAndPreservesQueuedCopyAcrossRestart(t 
 			t.Fatal(status, err)
 		}
 	}
-	data := make([]byte, 4*chunkSize)
+	data := make([]byte, 8*chunkSize)
 	for i := range data {
 		data[i] = byte(i % 251)
 	}
@@ -165,7 +166,7 @@ func TestGracefulShutdownCancelsActiveCopyAndPreservesQueuedCopyAcrossRestart(t 
 	block.Store(true)
 	original := sourceServer.Config.Handler
 	sourceServer.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if block.Load() && r.URL.Path == "/peer/source/chunk" && r.URL.Query().Get("offset") == "1048576" {
+		if block.Load() && r.URL.Path == "/peer/source/range" && r.URL.Query().Get("offset") == fmt.Sprint(4*chunkSize) {
 			once.Do(func() { close(entered) })
 			select {
 			case <-r.Context().Done():
@@ -240,7 +241,7 @@ func TestGracefulShutdownCancelsActiveCopyAndPreservesQueuedCopyAcrossRestart(t 
 		t.Fatal("saved queue disappeared")
 	}
 	for _, item := range restored {
-		if item.State != "paused" || item.Spec.ID == first.ID && item.Done != chunkSize {
+		if item.State != "paused" || item.Spec.ID == first.ID && item.Done != 4*chunkSize {
 			t.Fatal("wrong recovery position", item.State, item.Done)
 		}
 	}
@@ -276,7 +277,7 @@ func TestGracefulShutdownCancelsActiveCopyAndPreservesQueuedCopyAcrossRestart(t 
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if result.ResumedAt != chunkSize || result.Meta.SHA256 != shaHex(data) {
+	if result.ResumedAt != 4*chunkSize || result.Meta.SHA256 != shaHex(data) {
 		t.Fatal("wrong resumed copy")
 	}
 	actual, err := os.ReadFile(filepath.Join(targetPath, "active.bin"))

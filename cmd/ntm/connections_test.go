@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -271,6 +272,34 @@ func TestChunkReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
 	a.peerMu.RUnlock()
 	if !backoff.After(time.Now()) {
 		t.Fatal("failed origin was not temporarily disabled")
+	}
+}
+
+func TestRangeReadKeepsMiBCheckpointsButCoalescesWireReads(t *testing.T) {
+	a, _ := connectionNode(t, "range-a")
+	b, _ := connectionNode(t, "range-b")
+	data := append(bytes.Repeat([]byte("range-data-"), int(4*chunkSize/int64(len("range-data-")))), []byte("tail")...)
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "range.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "range.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 4, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || len(chunks) != 4 {
+		t.Fatalf("range read = %d chunks, err=%v", len(chunks), err)
+	}
+	joined := bytes.Join(chunks, nil)
+	if !bytes.Equal(joined, data[:4*chunkSize]) {
+		t.Fatal("coalesced range did not preserve chunk boundaries or bytes")
 	}
 }
 

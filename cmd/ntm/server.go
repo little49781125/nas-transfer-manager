@@ -302,6 +302,8 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		timeout = 30 * time.Second
 	} else if strings.HasPrefix(path, "/peer/source/chunk?") {
 		timeout = 20 * time.Second
+	} else if strings.HasPrefix(path, "/peer/source/range?") {
+		timeout = 20 * time.Second
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	var payload io.Reader

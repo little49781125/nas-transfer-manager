@@ -39,6 +39,18 @@ automatically when `NTM_ORIGIN_ALTERNATES` is nonempty. If the second address
 is not listening, the app cannot use it even when it appears in the
 certificate.
 
+## RAM buffer setting
+
+The transfer buffer is RAM, not disk space. New nodes use a 1 GiB safety
+budget by default and accept `-transfer-buffer-mib 16..4096` during
+initialization. This is an upper bound, not a reservation: the app does not
+fill the whole value, and its eight-request safety ceiling normally uses much
+less. The effective amount is also limited by the Docker container memory
+limit; a 256 MiB container cannot safely use a 1 GiB buffer. Raise the
+container limit only after checking free NAS memory and other services, and
+never treat the configured budget as proof that the NAS has that much free
+RAM.
+
 ## Important certificate rule
 
 Every alternate address must be present in that node's HTTPS certificate SAN.
@@ -50,18 +62,24 @@ separate maintenance task if a certificate rotation is required.
 
 ## What is measured
 
-The sender opens a bounded number of independent chunk requests and selects
-registered origins round-robin. With two or more registered origins it keeps
-up to four chunk requests in flight per origin (up to eight total); a single
-origin remains serial. This is request pipelining, not SMB Multichannel.
+The sender opens a bounded number of independent requests and selects
+registered origins round-robin. Durable resume checkpoints remain 1 MiB, but
+up to four adjacent checkpoints are read in one sequential 4 MiB range request
+when the peer supports it. With two or more registered origins it keeps up to
+four range requests in flight per origin (up to eight total); an older peer can
+fall back to individual chunk requests. This is request pipelining, not SMB
+Multichannel.
 Measure
 the real result with synthetic files and record switch counters, both NAS NIC
 counters, CPU, disk throughput and the aggregate transfer rate. Do not change
 DSM routing, bonding or firewall defaults as part of this feature. The first
 two-path synthetic read measurement is recorded in
 `docs/evidence/MULTI_LAN_SPEED_20270101.md`; the earlier two-path measurement
-verified SHA-256 but did not reach the 1.5x target. The higher fan-out change
-still needs a fresh same-file benchmark before any performance claim is made.
+verified SHA-256 but did not reach the 1.5x target. The range-batching and
+higher fan-out changes still need a fresh same-file benchmark before any
+performance claim is made. A whole-file single-stream copy is a useful
+benchmark baseline, but it cannot replace checkpoints for an interrupted
+transfer unless a resumable HTTP range protocol is separately verified.
 
 The receiver does not choose a second interface after a request arrives. Each
 request is sent to the destination address selected by the sender, and the

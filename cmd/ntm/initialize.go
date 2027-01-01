@@ -36,12 +36,13 @@ func (flags *exportFlags) add(value string, writable bool) error {
 }
 
 type initialization struct {
-	Directory        string
-	NodeID           string
-	Listen           string
-	Origin           string
-	AlternateOrigins []string
-	Exports          []exportConfig
+	Directory         string
+	NodeID            string
+	Listen            string
+	Origin            string
+	AlternateOrigins  []string
+	Exports           []exportConfig
+	TransferBufferMiB int64
 }
 
 type initializationResult struct {
@@ -68,6 +69,9 @@ func (input initialization) validateBasics() error {
 		if err != nil || value < 1 || value > 65535 {
 			return errors.New("invalid HTTPS origin port")
 		}
+	}
+	if input.TransferBufferMiB < minTransferBufferMiB || input.TransferBufferMiB > maxTransferBufferMiB {
+		return fmt.Errorf("transfer buffer must be between %d and %d MiB", minTransferBufferMiB, maxTransferBufferMiB)
 	}
 	return nil
 }
@@ -142,6 +146,9 @@ func initializeNode(input initialization, password []byte) (initializationResult
 }
 
 func initializeNodePending(input initialization, password []byte, keepMarker bool) (initializationResult, error) {
+	if input.TransferBufferMiB == 0 {
+		input.TransferBufferMiB = defaultTransferBufferMiB
+	}
 	if err := input.validate(); err != nil {
 		return initializationResult{}, err
 	}
@@ -277,7 +284,7 @@ func initializeNodePending(input initialization, password []byte, keepMarker boo
 	base := filepath.Join(input.Directory, "config")
 	cfg := config{NodeID: input.NodeID, Listen: input.Listen, Origin: input.Origin, AlternateOrigins: append([]string(nil), input.AlternateOrigins...), StateDir: filepath.Join(input.Directory, "state"),
 		AdminHashFile: filepath.Join(base, "admin.hash"), TLSCert: filepath.Join(base, "tls.pem"), TLSKey: filepath.Join(base, "tls.key"),
-		PeerCA: filepath.Join(base, "tls.pem"), Exports: input.Exports, Peers: []peerConfig{}}
+		PeerCA: filepath.Join(base, "tls.pem"), Exports: input.Exports, Peers: []peerConfig{}, TransferBufferMiB: input.TransferBufferMiB}
 	if err := cfg.validate(); err != nil {
 		return failed(err)
 	}

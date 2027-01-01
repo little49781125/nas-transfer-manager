@@ -15,7 +15,11 @@ const managedReceipt = ".ntm-managed.json"
 // All paths are within one previously empty private application directory.
 // No account, ACL, ownership, or existing export is modified.
 func initializeManaged(rootPath, id, listen, origin string, password []byte) (initializationResult, error) {
-	input := initialization{Directory: filepath.Join(rootPath, "node"), NodeID: id, Listen: listen, Origin: origin,
+	return initializeManagedWithBuffer(rootPath, id, listen, origin, defaultTransferBufferMiB, password)
+}
+
+func initializeManagedWithBuffer(rootPath, id, listen, origin string, transferBufferMiB int64, password []byte) (initializationResult, error) {
+	input := initialization{Directory: filepath.Join(rootPath, "node"), NodeID: id, Listen: listen, Origin: origin, TransferBufferMiB: transferBufferMiB,
 		Exports: []exportConfig{{ID: "fixtures", Path: filepath.Join(rootPath, "fixtures")},
 			{ID: "received", Path: filepath.Join(rootPath, "received"), Writable: true}}}
 	if !filepath.IsAbs(rootPath) || filepath.Clean(rootPath) != rootPath || filepath.Dir(rootPath) == rootPath {

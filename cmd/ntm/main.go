@@ -35,6 +35,7 @@ func main() {
 	initID := flag.String("node-id", "", "new node identifier for -init")
 	initListen := flag.String("listen", "", "IP:port for -init")
 	initOrigin := flag.String("origin", "", "public HTTPS origin for -init")
+	initTransferBuffer := flag.Int64("transfer-buffer-mib", defaultTransferBufferMiB, "bounded RAM budget for transfer range reads (16-4096 MiB)")
 	var initAlternateOrigins []string
 	initAlternateList := flag.String("origin-alternates", "", "comma-separated additional HTTPS origins for -init, up to 3 times")
 	var initExports exportFlags
@@ -178,9 +179,9 @@ func main() {
 		password := bytes.TrimSuffix(bytes.TrimSuffix(input, []byte("\n")), []byte("\r"))
 		var result initializationResult
 		if *managedDir != "" {
-			result, err = initializeManaged(*managedDir, *initID, *initListen, *initOrigin, password)
+			result, err = initializeManagedWithBuffer(*managedDir, *initID, *initListen, *initOrigin, *initTransferBuffer, password)
 		} else {
-			result, err = initializeNode(initialization{Directory: *initDir, NodeID: *initID, Listen: *initListen, Origin: *initOrigin, AlternateOrigins: initAlternateOrigins, Exports: initExports}, password)
+			result, err = initializeNode(initialization{Directory: *initDir, NodeID: *initID, Listen: *initListen, Origin: *initOrigin, AlternateOrigins: initAlternateOrigins, Exports: initExports, TransferBufferMiB: *initTransferBuffer}, password)
 		}
 		clear(input)
 		if err != nil {

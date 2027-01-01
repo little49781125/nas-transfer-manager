@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -44,11 +45,29 @@ type config struct {
 	Exports          []exportConfig   `json:"exports"`
 	Peers            []peerConfig     `json:"peers"`
 	Discovery        *discoveryConfig `json:"discovery,omitempty"`
+	// TransferBufferMiB is a safety budget for in-memory range reads. It is a
+	// cap, not a reservation; the transfer still uses only the bounded number
+	// of active requests needed by the advertised paths.
+	TransferBufferMiB int64 `json:"transfer_buffer_mib,omitempty"`
 }
 
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
 
 const maxAlternateOrigins = 3
+
+const (
+	defaultTransferBufferMiB = 1024
+	minTransferBufferMiB     = 16
+	maxTransferBufferMiB     = 4096
+)
+
+func (c config) transferBufferBytes() int64 {
+	mib := c.TransferBufferMiB
+	if mib == 0 {
+		mib = defaultTransferBufferMiB
+	}
+	return mib * 1 << 20
+}
 
 func validateAlternateOrigins(primary string, alternates []string) error {
 	seen := map[string]bool{primary: true}
@@ -157,6 +176,9 @@ func (c config) validate() error {
 	}
 	if err := validateAlternateOrigins(c.Origin, c.AlternateOrigins); err != nil {
 		return err
+	}
+	if c.TransferBufferMiB != 0 && (c.TransferBufferMiB < minTransferBufferMiB || c.TransferBufferMiB > maxTransferBufferMiB) {
+		return fmt.Errorf("transfer buffer must be between %d and %d MiB", minTransferBufferMiB, maxTransferBufferMiB)
 	}
 	if len(c.Peers) > maxPeers {
 		return errors.New("too many configured peers")

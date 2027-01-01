@@ -100,8 +100,11 @@ func (n *node) installPeerLocked(peer peerConfig, pool *x509.CertPool) {
 		}}
 	// A manually trusted leaf may have a different issuer from the advertised CA names.
 	clientTLS.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &n.tls.Certificates[0], nil }
+	// Keep enough idle TLS connections for the bounded multi-LAN fan-out. With
+	// only two idle slots, the fourth request on each advertised origin would
+	// repeatedly pay a TLS handshake after every range batch.
 	n.peers[peer.ID] = &http.Client{Transport: &http.Transport{TLSClientConfig: clientTLS,
-		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
+		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
 		Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	n.origins[peer.ID], n.peerIDs[peer.Fingerprint], n.peerInfo[peer.ID] = peer.Origin, peer.ID, peer
 	n.peerOrigins[peer.ID] = append([]string{peer.Origin}, peer.AlternateOrigins...)

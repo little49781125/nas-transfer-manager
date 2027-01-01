@@ -15,7 +15,14 @@ import (
 )
 
 const chunkSize int64 = 1 << 20
+
+// Range reads coalesce several durable 1 MiB checkpoints into one sequential
+// source read. The checkpoint format stays at chunkSize, while the wire read
+// is bounded so a failed request never discards an unbounded amount of work.
+const maxRangeChunks = 4
 const maxFileSize int64 = 64 << 30
+
+var errRangeUnsupported = errors.New("peer does not support range batches")
 
 type sourceRef struct {
 	Node  string `json:"node"`
@@ -134,6 +141,43 @@ func (n *node) localChunk(ref sourceRef, version string, offset int64) ([]byte, 
 	return buf, nil
 }
 
+func splitRange(data []byte, count int) ([][]byte, error) {
+	if count < 1 || count > maxRangeChunks || len(data) <= (count-1)*int(chunkSize) || len(data) > count*int(chunkSize) {
+		return nil, errors.New("invalid source range")
+	}
+	chunks := make([][]byte, count)
+	for index := range chunks {
+		start := index * int(chunkSize)
+		end := min(len(data), start+int(chunkSize))
+		if end <= start {
+			return nil, errors.New("source range is shorter than requested")
+		}
+		chunks[index] = data[start:end]
+	}
+	return chunks, nil
+}
+
+func (n *node) localRange(ref sourceRef, version string, offset int64, count int) ([]byte, error) {
+	file, err := n.openSource(ref)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	initial, length, err := fileVersion(file)
+	if err != nil || shaHex([]byte(initial)) != version || offset < 0 || offset%chunkSize != 0 || count < 1 || count > maxRangeChunks || offset >= length {
+		return nil, errSourceChanged
+	}
+	want := min(int64(count)*chunkSize, length-offset)
+	data := make([]byte, want)
+	if _, err := file.ReadAt(data, offset); err != nil && !(errors.Is(err, io.EOF) && int64(len(data)) == want) {
+		return nil, err
+	}
+	if end, _, err := fileVersion(file); err != nil || initial != end {
+		return nil, errSourceChanged
+	}
+	return data, nil
+}
+
 func (n *node) sourceChunk(ctx context.Context, ref sourceRef, meta fileMeta, offset int64, sourceIdentity string) ([]byte, error) {
 	if ref.Node == n.cfg.NodeID {
 		return n.localChunk(ref, meta.Version, offset)
@@ -187,6 +231,46 @@ func (n *node) sourceChunk(ctx context.Context, ref sourceRef, meta fileMeta, of
 	return buf, nil
 }
 
+func (n *node) sourceRange(ctx context.Context, ref sourceRef, meta fileMeta, offset int64, count int, sourceIdentity string) ([][]byte, error) {
+	if count < 1 || count > maxRangeChunks || offset%chunkSize != 0 {
+		return nil, errors.New("invalid source range request")
+	}
+	if ref.Node == n.cfg.NodeID {
+		data, err := n.localRange(ref, meta.Version, offset, count)
+		if err != nil {
+			return nil, err
+		}
+		return splitRange(data, count)
+	}
+	if !hexDigest(sourceIdentity) {
+		return nil, errPeerIdentity
+	}
+	q := sourceQuery(ref)
+	q.Set("offset", strconv.FormatInt(offset, 10))
+	q.Set("count", strconv.Itoa(count))
+	q.Set("version", meta.Version)
+	r, err := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/range?"+q.Encode(), nil, nil, sourceIdentity)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	if r.StatusCode == http.StatusNotFound {
+		return nil, errRangeUnsupported
+	}
+	want := min(int64(count)*chunkSize, meta.Size-offset)
+	if r.StatusCode != http.StatusOK || r.ContentLength != want {
+		return nil, fmt.Errorf("source range unavailable (HTTP %d)", r.StatusCode)
+	}
+	data := make([]byte, want)
+	if _, err := io.ReadFull(r.Body, data); err != nil {
+		return nil, connectionError(ctx, err)
+	}
+	if r.Header.Get("X-Range-SHA256") != shaHex(data) {
+		return nil, errors.New("source range SHA-256 mismatch")
+	}
+	return splitRange(data, count)
+}
+
 func (n *node) serveSourceMeta(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	meta, err := n.localMeta(r.Context(), sourceRef{Share: q.Get("share"), Path: q.Get("path")})
@@ -213,6 +297,25 @@ func (n *node) serveSourceChunk(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(chunk)))
 	w.Header().Set("X-Chunk-SHA256", shaHex(chunk))
 	_, _ = w.Write(chunk)
+}
+
+func (n *node) serveSourceRange(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	offset, offsetErr := strconv.ParseInt(q.Get("offset"), 10, 64)
+	count, countErr := strconv.Atoi(q.Get("count"))
+	if offsetErr != nil || countErr != nil || !hexDigest(q.Get("version")) || count < 1 || count > maxRangeChunks {
+		fail(w, http.StatusBadRequest, "잘못된 범위 요청입니다.")
+		return
+	}
+	data, err := n.localRange(sourceRef{Share: q.Get("share"), Path: q.Get("path")}, q.Get("version"), offset, count)
+	if err != nil {
+		fail(w, http.StatusConflict, "원본 범위를 읽을 수 없습니다.")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	w.Header().Set("X-Range-SHA256", shaHex(data))
+	_, _ = w.Write(data)
 }
 
 // Each checkpoint row is the digest of one contiguous, already synced chunk.
