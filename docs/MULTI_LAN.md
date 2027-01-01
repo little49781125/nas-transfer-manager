@@ -40,6 +40,12 @@ the real result with synthetic files and record switch counters, both NAS NIC
 counters, CPU, disk throughput and the aggregate transfer rate. Do not change
 DSM routing, bonding or firewall defaults as part of this feature.
 
+If one advertised path cannot connect during a read-only chunk request, that
+path is put on a short cooldown and the next internal path is tried. The
+transfer continues with the remaining path instead of repeatedly waiting on a
+dead LAN. This fallback is limited to idempotent chunk reads; file mutations
+are never automatically retried.
+
 ## Acceptance limits
 
 - One internal path must work before enabling the second.
