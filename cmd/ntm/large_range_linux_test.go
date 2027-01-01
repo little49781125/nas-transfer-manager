@@ -70,4 +70,16 @@ func TestLargeSparseFolderManifest(t *testing.T) {
 	if err != nil || manifest.Size != (64<<30)+2 || len(manifest.Files) != 2 {
 		t.Fatalf("large folder manifest: size=%d files=%d error=%v", manifest.Size, len(manifest.Files), err)
 	}
+	receiver, _ := connectionNode(t, "large-folder-receiver")
+	if status, err := receiver.registerPeer(peerRegistration{n.identity, n.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := n.registerPeer(peerRegistration{receiver.identity, receiver.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	ref := sourceRef{Node: n.cfg.NodeID, Share: "files", Path: "folder"}
+	remote, err := receiver.sourceTree(context.Background(), ref, receiver.sourceIdentity(n.cfg.NodeID))
+	if err != nil || remote.Size != manifest.Size || manifestHash(remote) != manifestHash(manifest) {
+		t.Fatalf("peer folder manifest mismatch: %v", err)
+	}
 }
