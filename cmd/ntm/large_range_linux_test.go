@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,5 +31,18 @@ func TestReadRangeBeyond64GiB(t *testing.T) {
 	got, err := n.localRange(sourceRef{Node: n.cfg.NodeID, Share: "files", Path: "sparse.bin"}, shaHex([]byte(version)), offset, 1)
 	if err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("range mismatch: %v", err)
+	}
+	receiver, _ := connectionNode(t, "large-receiver")
+	if status, err := receiver.registerPeer(peerRegistration{n.identity, n.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := n.registerPeer(peerRegistration{receiver.identity, receiver.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	ref := sourceRef{Node: n.cfg.NodeID, Share: "files", Path: "sparse.bin"}
+	meta := fileMeta{Size: offset + int64(len(payload)), Version: shaHex([]byte(version))}
+	chunks, err := receiver.sourceRange(context.Background(), ref, meta, offset, 1, receiver.sourceIdentity(n.cfg.NodeID))
+	if err != nil || len(chunks) != 1 || !bytes.Equal(chunks[0], payload) {
+		t.Fatalf("peer range mismatch: %v", err)
 	}
 }
