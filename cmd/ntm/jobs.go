@@ -495,6 +495,52 @@ func (s *jobStore) copy(ctx context.Context, item *job) error {
 // staged file at startup or committing a SQLite transaction for each chunk.
 const copyProgressSaveInterval = 2 * time.Second
 
+// A peer with multiple advertised origins can serve independent chunks over
+// separate TCP connections. Keep the fan-out bounded so a large file does not
+// turn a pair of NICs into an unbounded request pool.
+func (n *node) transferParallelism(peer string) int {
+	if peer == n.cfg.NodeID {
+		return 1
+	}
+	n.peerMu.RLock()
+	paths := len(n.peerOrigins[peer])
+	n.peerMu.RUnlock()
+	if paths < 1 {
+		return 1
+	}
+	return min(paths, 4)
+}
+
+type fetchedChunk struct {
+	index int
+	data  []byte
+	err   error
+}
+
+func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count int) ([][]byte, error) {
+	results := make(chan fetchedChunk, count)
+	for index := 0; index < count; index++ {
+		index, chunkOffset := index, offset+int64(index)*chunkSize
+		go func() {
+			data, err := s.node.sourceChunk(ctx, ref, meta, chunkOffset, sourceIdentity)
+			results <- fetchedChunk{index: index, data: data, err: err}
+		}()
+	}
+	chunks := make([][]byte, count)
+	for range count {
+		result := <-results
+		if result.err != nil {
+			return nil, result.err
+		}
+		want := min(chunkSize, meta.Size-(offset+int64(result.index)*chunkSize))
+		if int64(len(result.data)) != want {
+			return nil, errors.New("source returned unexpected chunk length")
+		}
+		chunks[result.index] = result.data
+	}
+	return chunks, nil
+}
+
 func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion string, report func(job, bool) error) error {
 	ctx = withCopyPacer(ctx, item.Spec.MaxBytesPerSecond)
 	// A retry must calculate its own receiver digest. Never reuse a prior
@@ -616,32 +662,36 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := waitCopyPayload(ctx, min(chunkSize, meta.Size-offset)); err != nil {
-			return err
+		parallel := s.node.transferParallelism(ref.Node)
+		remaining := meta.Size - offset
+		count := min(parallel, int((remaining+chunkSize-1)/chunkSize))
+		for index := 0; index < count; index++ {
+			if err := waitCopyPayload(ctx, min(chunkSize, remaining-int64(index)*chunkSize)); err != nil {
+				return err
+			}
 		}
-		data, err := s.node.sourceChunk(ctx, ref, meta, offset, item.SourceIdentity)
+		chunks, err := s.fetchChunks(ctx, ref, meta, item.SourceIdentity, offset, count)
 		if err != nil {
 			return err
 		}
-		if int64(len(data)) != min(chunkSize, meta.Size-offset) {
-			return errors.New("source returned unexpected chunk length")
-		}
-		if err := persistChunk(stage, checkpoint, data, offset); err != nil {
-			return err
-		}
-		offset += int64(len(data))
-		now := time.Now()
-		item.Done = offset
-		if now.Sub(rateStart) >= time.Second {
-			item.Rate = float64(offset-rateOffset) / now.Sub(rateStart).Seconds()
-			rateStart, rateOffset = now, offset
-		}
-		persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
-		if err := report(*item, persist); err != nil {
-			return err
-		}
-		if persist {
-			lastProgressSave = time.Now()
+		for _, data := range chunks {
+			if err := persistChunk(stage, checkpoint, data, offset); err != nil {
+				return err
+			}
+			offset += int64(len(data))
+			now := time.Now()
+			item.Done = offset
+			if now.Sub(rateStart) >= time.Second {
+				item.Rate = float64(offset-rateOffset) / now.Sub(rateStart).Seconds()
+				rateStart, rateOffset = now, offset
+			}
+			persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
+			if err := report(*item, persist); err != nil {
+				return err
+			}
+			if persist {
+				lastProgressSave = time.Now()
+			}
 		}
 	}
 	if err := stage.Sync(); err != nil {

@@ -17,7 +17,7 @@ The browser is not a NAS-to-NAS payload relay. PC uploads/downloads are separate
 
 ## Multiple LAN paths
 
-An installation may advertise up to three additional HTTPS origins for the same node, such as a second NIC address. The node certificate includes every advertised IP or DNS name, and requests continue to use the same pinned mutual-TLS identity. Peer requests select the registered origins round-robin, so chunk requests can use multiple TCP connections when routing and the switch permit it. This is application-level striping similar in purpose to SMB Multichannel; it does not bond interfaces, change DSM routing, or guarantee doubled throughput. A single origin remains the default.
+An installation may advertise up to three additional HTTPS origins for the same node, such as a second NIC address. The node certificate includes every advertised IP or DNS name, and requests continue to use the same pinned mutual-TLS identity. Peer requests select the registered origins round-robin, and a remote file is fetched in a bounded batch of independent chunks, so large-file transfers can use multiple TCP connections when routing and the switch permit it. This is application-level striping similar in purpose to SMB Multichannel; it does not bond interfaces, change DSM routing, or guarantee doubled throughput. A single origin remains the default.
 
 ## Storage and integrity
 
