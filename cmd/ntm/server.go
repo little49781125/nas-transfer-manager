@@ -40,6 +40,8 @@ type node struct {
 	shareCandidates map[string]shareCandidate
 	peers           map[string]*http.Client
 	origins         map[string]string
+	peerOrigins     map[string][]string
+	peerNextOrigin  map[string]uint64
 	peerIDs         map[string]string
 	auth            *adminAuth
 	tls             *tls.Config
@@ -136,13 +138,13 @@ func openNode(cfg config) (*node, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid peer CA certificates")
 	}
-	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string),
+	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64),
 		peers: make(map[string]*http.Client), peerIDs: make(map[string]string), auth: auth,
 		peerInfo: make(map[string]peerConfig), trustPool: pool, baseTrustPool: pool,
 		peerInFlight: make(map[string]int), peerCerts: make(map[string]*x509.Certificate), peerDraining: make(map[string]bool),
 		tls: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert},
 			ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool}}
-	n.identity = nodeIdentity{Version: 1, ID: cfg.NodeID, Origin: cfg.Origin,
+	n.identity = nodeIdentity{Version: 1, ID: cfg.NodeID, Origin: cfg.Origin, AlternateOrigins: append([]string(nil), cfg.AlternateOrigins...),
 		Fingerprint: certificateDigest(cert.Certificate[0]), Certificate: certificatePEM(cert.Certificate[0])}
 	if _, err := rand.Read(n.pageKey[:]); err != nil {
 		n.close()
@@ -239,6 +241,11 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		client = nil
 	}
 	origin := n.origins[peer]
+	if candidates := n.peerOrigins[peer]; len(candidates) > 0 {
+		index := n.peerNextOrigin[peer] % uint64(len(candidates))
+		n.peerNextOrigin[peer]++
+		origin = candidates[index]
+	}
 	if client != nil {
 		if n.peerInFlight == nil {
 			n.peerInFlight = make(map[string]int)

@@ -23,11 +23,12 @@ const maxPeers = 16
 // This public bundle contains no private key or administrator credential.
 // Its fingerprint must be compared with the other node over a trusted channel.
 type nodeIdentity struct {
-	Version     int    `json:"version"`
-	ID          string `json:"id"`
-	Origin      string `json:"origin"`
-	Fingerprint string `json:"fingerprint"`
-	Certificate string `json:"certificate"`
+	Version          int      `json:"version"`
+	ID               string   `json:"id"`
+	Origin           string   `json:"origin"`
+	AlternateOrigins []string `json:"alternate_origins,omitempty"`
+	Fingerprint      string   `json:"fingerprint"`
+	Certificate      string   `json:"certificate"`
 }
 
 type peerRegistration struct {
@@ -43,6 +44,9 @@ func validatePeerIdentity(identity nodeIdentity, current bool) (*x509.Certificat
 	if identity.Version != 1 || !ident.MatchString(identity.ID) || !validOrigin(identity.Origin) ||
 		!hexDigest(identity.Fingerprint) || len(identity.Certificate) > 12<<10 {
 		return nil, errors.New("invalid peer identity")
+	}
+	if validateAlternateOrigins(identity.Origin, identity.AlternateOrigins) != nil {
+		return nil, errors.New("invalid alternate peer origins")
 	}
 	location, _ := url.Parse(identity.Origin)
 	if runtime.GOOS == "windows" && !net.ParseIP(location.Hostname()).IsLoopback() {
@@ -63,13 +67,17 @@ func validatePeerIdentity(identity nodeIdentity, current bool) (*x509.Certificat
 	if !current {
 		now = cert.NotBefore
 	} // Expired registrations remain visible; TLS still rejects them.
-	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
-		options := x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}
-		if usage == x509.ExtKeyUsageServerAuth {
-			options.DNSName = location.Hostname()
-		}
-		if _, err := cert.Verify(options); err != nil {
-			return nil, err
+	locations := append([]string{identity.Origin}, identity.AlternateOrigins...)
+	for _, origin := range locations {
+		location, _ := url.Parse(origin)
+		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
+			options := x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}
+			if usage == x509.ExtKeyUsageServerAuth {
+				options.DNSName = location.Hostname()
+			}
+			if _, err := cert.Verify(options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return cert, nil
@@ -94,16 +102,26 @@ func (n *node) installPeerLocked(peer peerConfig, pool *x509.CertPool) {
 		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
 		Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	n.origins[peer.ID], n.peerIDs[peer.Fingerprint], n.peerInfo[peer.ID] = peer.Origin, peer.ID, peer
+	n.peerOrigins[peer.ID] = append([]string{peer.Origin}, peer.AlternateOrigins...)
 }
 
 func (n *node) checkNewPeerLocked(identity nodeIdentity) error {
-	if len(n.peers) >= maxPeers || identity.ID == n.cfg.NodeID || identity.Origin == n.cfg.Origin ||
+	localOrigins := append([]string{n.cfg.Origin}, n.cfg.AlternateOrigins...)
+	newOrigins := append([]string{identity.Origin}, identity.AlternateOrigins...)
+	if len(n.peers) >= maxPeers || identity.ID == n.cfg.NodeID || slices.Contains(localOrigins, identity.Origin) ||
 		identity.Fingerprint == n.identity.Fingerprint || n.peers[identity.ID] != nil || n.peerIDs[identity.Fingerprint] != "" {
 		return errors.New("peer registration conflicts with an existing node")
 	}
-	for _, origin := range n.origins {
-		if origin == identity.Origin {
+	for _, origin := range newOrigins {
+		if slices.Contains(localOrigins, origin) {
 			return errors.New("peer origin is already registered")
+		}
+	}
+	for _, existing := range n.peerOrigins {
+		for _, origin := range append([]string{identity.Origin}, identity.AlternateOrigins...) {
+			if slices.Contains(existing, origin) {
+				return errors.New("peer origin is already registered")
+			}
 		}
 	}
 	return nil
@@ -112,7 +130,7 @@ func (n *node) checkNewPeerLocked(identity nodeIdentity) error {
 func (n *node) activatePeerLocked(identity nodeIdentity, cert *x509.Certificate) {
 	pool := n.trustPool.Clone()
 	pool.AddCert(cert)
-	n.installPeerLocked(peerConfig{identity.ID, identity.Origin, identity.Fingerprint}, pool)
+	n.installPeerLocked(peerConfig{ID: identity.ID, Origin: identity.Origin, AlternateOrigins: identity.AlternateOrigins, Fingerprint: identity.Fingerprint}, pool)
 	serverTLS := n.peerTLS.Clone()
 	serverTLS.ClientCAs = pool
 	n.trustPool, n.peerTLS = pool, serverTLS
@@ -261,6 +279,8 @@ func (n *node) removePeer(id, fingerprint, origin string) (int, error) {
 	n.peers[id].CloseIdleConnections()
 	delete(n.peers, id)
 	delete(n.origins, id)
+	delete(n.peerOrigins, id)
+	delete(n.peerNextOrigin, id)
 	delete(n.peerIDs, info.Fingerprint)
 	delete(n.peerInfo, id)
 	delete(n.peerCerts, id)

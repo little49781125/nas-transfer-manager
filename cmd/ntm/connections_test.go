@@ -115,7 +115,7 @@ func TestManualPeerRegistrationRequiresBothApprovalsAndSurvivesRestart(t *testin
 	}
 	reopened.close()
 	combined := a.cfg
-	combined.Peers = []peerConfig{{b.identity.ID, b.identity.Origin, b.identity.Fingerprint}}
+	combined.Peers = []peerConfig{{ID: b.identity.ID, Origin: b.identity.Origin, Fingerprint: b.identity.Fingerprint}}
 	fromBoth, err := openNode(combined)
 	if err != nil {
 		t.Fatal("identical file and DB registration rejected", err)
@@ -152,6 +152,21 @@ func TestPeerBundleRejectsTamperedCertificateAndWrongHostname(t *testing.T) {
 	identity.Certificate = "unrelated sensitive text\n" + identity.Certificate
 	if _, err := validatePeerIdentity(identity, true); err == nil {
 		t.Fatal("PEM preamble accepted")
+	}
+}
+
+func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
+	if err := validateAlternateOrigins("https://127.0.0.1:18543", []string{"https://127.0.0.2:18543", "https://127.0.0.3:18543", "https://127.0.0.4:18543"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, origins := range [][]string{
+		{"https://127.0.0.1:18543"},
+		{"https://127.0.0.2:18543", "https://127.0.0.2:18543"},
+		{"https://127.0.0.2:18543", "https://127.0.0.3:18543", "https://127.0.0.4:18543", "https://127.0.0.5:18543"},
+	} {
+		if err := validateAlternateOrigins("https://127.0.0.1:18543", origins); err == nil {
+			t.Fatal("invalid alternate origins accepted", origins)
+		}
 	}
 }
 

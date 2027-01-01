@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,9 +24,10 @@ type exportConfig struct {
 }
 
 type peerConfig struct {
-	ID          string `json:"id"`
-	Origin      string `json:"origin"`
-	Fingerprint string `json:"fingerprint"`
+	ID               string   `json:"id"`
+	Origin           string   `json:"origin"`
+	AlternateOrigins []string `json:"alternate_origins,omitempty"`
+	Fingerprint      string   `json:"fingerprint"`
 }
 
 type config struct {
@@ -33,6 +35,7 @@ type config struct {
 	NodeID        string           `json:"node_id"`
 	Listen        string           `json:"listen"`
 	Origin        string           `json:"origin"`
+	AlternateOrigins []string      `json:"alternate_origins,omitempty"`
 	StateDir      string           `json:"state_dir"`
 	AdminHashFile string           `json:"admin_hash_file"`
 	TLSCert       string           `json:"tls_cert"`
@@ -44,6 +47,25 @@ type config struct {
 }
 
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+const maxAlternateOrigins = 3
+
+func validateAlternateOrigins(primary string, alternates []string) error {
+	seen := map[string]bool{primary: true}
+	if len(alternates) > maxAlternateOrigins {
+		return errors.New("too many alternate HTTPS origins")
+	}
+	for _, origin := range alternates {
+		if !validOrigin(origin) || seen[origin] {
+			return errors.New("invalid or duplicate alternate HTTPS origin")
+		}
+		u, _ := url.Parse(origin)
+		if runtime.GOOS == "windows" && !net.ParseIP(u.Hostname()).IsLoopback() {
+			return errors.New("native Windows alternate origins require loopback addresses")
+		}
+		seen[origin] = true
+	}
+	return nil
+}
 
 func hexDigest(value string) bool {
 	_, err := hex.DecodeString(value)
@@ -125,13 +147,16 @@ func (c config) validate() error {
 		!filepath.IsAbs(c.StateDir) || c.TLSCert == "" || c.TLSKey == "" || c.PeerCA == "" || c.AdminHashFile == "" {
 		return errors.New("missing or invalid node, listen, HTTPS, TLS or state configuration")
 	}
+	if err := validateAlternateOrigins(c.Origin, c.AlternateOrigins); err != nil {
+		return err
+	}
 	if len(c.Peers) > maxPeers {
 		return errors.New("too many configured peers")
 	}
 	ids, certs := map[string]bool{c.NodeID: true}, make(map[string]bool)
 	for _, p := range c.Peers {
 		if !ident.MatchString(p.ID) || ids[p.ID] || certs[p.Fingerprint] || !validOrigin(p.Origin) ||
-			p.Origin == c.Origin || !hexDigest(p.Fingerprint) {
+			p.Origin == c.Origin || !hexDigest(p.Fingerprint) || validateAlternateOrigins(p.Origin, p.AlternateOrigins) != nil {
 			return errors.New("invalid or duplicate peer registration")
 		}
 		ids[p.ID], certs[p.Fingerprint] = true, true

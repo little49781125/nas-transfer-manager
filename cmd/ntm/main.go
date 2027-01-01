@@ -34,10 +34,15 @@ func main() {
 	initID := flag.String("node-id", "", "new node identifier for -init")
 	initListen := flag.String("listen", "", "IP:port for -init")
 	initOrigin := flag.String("origin", "", "public HTTPS origin for -init")
+	var initAlternateOrigins []string
 	var initExports exportFlags
 	var mountedShares []discoveryVolume
 	flag.Func("share-readonly", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, false) })
 	flag.Func("share-writable", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, true) })
+	flag.Func("origin-alternate", "additional HTTPS IP or DNS origin for -init, repeatable up to 3 times", func(value string) error {
+		initAlternateOrigins = append(initAlternateOrigins, value)
+		return nil
+	})
 	flag.Func("extra-readonly-share", "ID|container-path|DSM-share-path; repeatable when serving", func(value string) error {
 		mapping, err := parseAdditionalReadOnlyShare(value)
 		if err != nil || len(mountedShares) >= 64 {
@@ -110,7 +115,7 @@ func main() {
 		}
 	})
 	if verifyRequested {
-		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("verification requires only -verify-backup, -backup-sha256 and optional -backup-max-bytes")
 		}
 		result, err := verifyBackup(*verifyArchive, *verifyDigest, *backupLimit)
@@ -123,7 +128,7 @@ func main() {
 		return
 	}
 	if backupRequested {
-		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("backup requires -backup-managed and exactly one of -backup-output or -backup-stdout, with optional -backup-max-bytes")
 		}
 		var result backupResult
@@ -164,7 +169,7 @@ func main() {
 		if *managedDir != "" {
 			result, err = initializeManaged(*managedDir, *initID, *initListen, *initOrigin, password)
 		} else {
-			result, err = initializeNode(initialization{*initDir, *initID, *initListen, *initOrigin, initExports}, password)
+			result, err = initializeNode(initialization{Directory: *initDir, NodeID: *initID, Listen: *initListen, Origin: *initOrigin, AlternateOrigins: initAlternateOrigins, Exports: initExports}, password)
 		}
 		clear(input)
 		if err != nil {
@@ -175,7 +180,7 @@ func main() {
 		}
 		return
 	}
-	if *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+	if *initID != "" || *initListen != "" || *initOrigin != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 		log.Fatal("initialization options require -init or -init-managed")
 	}
 	if *hash {

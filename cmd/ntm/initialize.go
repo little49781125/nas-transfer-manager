@@ -36,11 +36,12 @@ func (flags *exportFlags) add(value string, writable bool) error {
 }
 
 type initialization struct {
-	Directory string
-	NodeID    string
-	Listen    string
-	Origin    string
-	Exports   []exportConfig
+	Directory         string
+	NodeID            string
+	Listen            string
+	Origin            string
+	AlternateOrigins  []string
+	Exports           []exportConfig
 }
 
 type initializationResult struct {
@@ -73,6 +74,9 @@ func (input initialization) validateBasics() error {
 
 func (input initialization) validate() error {
 	if err := input.validateBasics(); err != nil {
+		return err
+	}
+	if err := validateAlternateOrigins(input.Origin, input.AlternateOrigins); err != nil {
 		return err
 	}
 	parent, err := realDirectory(filepath.Dir(input.Directory))
@@ -180,11 +184,19 @@ func initializeNodePending(input initialization, password []byte, keepMarker boo
 	} else {
 		meta.DNSNames = []string{origin.Hostname()}
 	}
+	for _, alternate := range input.AlternateOrigins {
+		alt, _ := url.Parse(alternate)
+		if address := net.ParseIP(alt.Hostname()); address != nil {
+			meta.IPAddresses = append(meta.IPAddresses, address)
+		} else {
+			meta.DNSNames = append(meta.DNSNames, alt.Hostname())
+		}
+	}
 	der, err := x509.CreateCertificate(rand.Reader, meta, meta, &key.PublicKey, key)
 	if err != nil {
 		return initializationResult{}, err
 	}
-	identity := nodeIdentity{Version: 1, ID: input.NodeID, Origin: input.Origin, Fingerprint: certificateDigest(der), Certificate: certificatePEM(der)}
+	identity := nodeIdentity{Version: 1, ID: input.NodeID, Origin: input.Origin, AlternateOrigins: append([]string(nil), input.AlternateOrigins...), Fingerprint: certificateDigest(der), Certificate: certificatePEM(der)}
 	if _, err := validatePeerIdentity(identity, true); err != nil {
 		return initializationResult{}, errors.New("origin cannot be represented by a valid TLS identity")
 	}
@@ -263,7 +275,7 @@ func initializeNodePending(input initialization, password []byte, keepMarker boo
 		}
 	}
 	base := filepath.Join(input.Directory, "config")
-	cfg := config{NodeID: input.NodeID, Listen: input.Listen, Origin: input.Origin, StateDir: filepath.Join(input.Directory, "state"),
+	cfg := config{NodeID: input.NodeID, Listen: input.Listen, Origin: input.Origin, AlternateOrigins: append([]string(nil), input.AlternateOrigins...), StateDir: filepath.Join(input.Directory, "state"),
 		AdminHashFile: filepath.Join(base, "admin.hash"), TLSCert: filepath.Join(base, "tls.pem"), TLSKey: filepath.Join(base, "tls.key"),
 		PeerCA: filepath.Join(base, "tls.pem"), Exports: input.Exports, Peers: []peerConfig{}}
 	if err := cfg.validate(); err != nil {

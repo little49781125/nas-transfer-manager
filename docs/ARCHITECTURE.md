@@ -15,6 +15,10 @@ flowchart LR
 
 The browser is not a NAS-to-NAS payload relay. PC uploads/downloads are separate workflows. Each node owns its local SQLite file; a database file is never mounted/shared between nodes.
 
+## Multiple LAN paths
+
+An installation may advertise up to three additional HTTPS origins for the same node, such as a second NIC address. The node certificate includes every advertised IP or DNS name, and requests continue to use the same pinned mutual-TLS identity. Peer requests select the registered origins round-robin, so chunk requests can use multiple TCP connections when routing and the switch permit it. This is application-level striping similar in purpose to SMB Multichannel; it does not bond interfaces, change DSM routing, or guarantee doubled throughput. A single origin remains the default.
+
 ## Storage and integrity
 
 Copy jobs capture source metadata and a source SHA-256, request bounded chunks, verify each chunk and durably record checkpoints. Resume revalidates committed data. The receiver hashes the complete stage independently, rechecks source metadata and publishes without replacing an existing destination. File and directory synchronization precede durable completion. New file jobs retain both checksums in their existing JSON record format; older records without a receiver digest remain readable and are not filled in by assumption.
