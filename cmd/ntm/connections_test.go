@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -191,9 +192,16 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 
 func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testing.T) {
 	n, _ := connectionNode(t, "parallel-node")
-	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1", "https://127.0.0.2:1", "https://127.0.0.3:1"}
-	if got := n.transferParallelism("remote"); got != 3 {
-		t.Fatalf("parallel path count = %d, want 3", got)
+	for _, count := range []int{1, 2, 3, 4, 5} {
+		want := min(count, 4)
+		origins := make([]string, count)
+		for index := range origins {
+			origins[index] = fmt.Sprintf("https://127.0.0.%d:1", index+1)
+		}
+		n.peerOrigins["remote"] = origins
+		if got := n.transferParallelism("remote"); got != want {
+			t.Fatalf("parallel path count for %d origins = %d, want %d", count, got, want)
+		}
 	}
 	if got := n.transferParallelism(n.cfg.NodeID); got != 1 {
 		t.Fatalf("local path count = %d, want 1", got)
