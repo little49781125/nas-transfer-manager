@@ -26,6 +26,13 @@ The [v0.1.0-alpha release](https://github.com/little49781125/nas-transfer-manage
 docker build -t ntm:local .
 ```
 
+To create a self-contained Linux/amd64 package from a clean Windows checkout,
+run `scripts/build-package.ps1`. It writes a new directory containing the
+image archive, `compose.yaml`, instructions and `SHA256SUMS`; it never replaces
+an existing output directory. After `docker load`, use the generated image tag
+in `node.env.example`. Docker may normalize an image ID while loading an
+archive, so do not replace that tag with the receipt's raw config digest.
+
 The runtime uses UID/GID61042, a read-only root filesystem, no added capabilities, no Docker socket and a private data volume. Confirm that this numeric identity does not collide with a real account or another service on your host. Container setup and app must run one at a time against the data volume.
 
 If you want a guided fresh preview install, copy `examples/node.env.example` to `examples/node.env`, fill in the values, and run `scripts/install-preview.ps1` on Windows or `sh scripts/install-preview.sh` on Linux. The helper creates only a new named volume, refuses an existing volume, never pulls an image, and asks for the application password without writing it to the env file.

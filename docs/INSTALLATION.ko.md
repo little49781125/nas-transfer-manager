@@ -38,6 +38,13 @@ Linux에서는 다음을 사용합니다.
 sh scripts/install-preview.sh
 ```
 
+Windows에서 Linux/amd64 설치 묶음을 만들려면 깨끗한 체크아웃에서
+`scripts/build-package.ps1`를 실행하세요. 새 출력 폴더에 이미지 archive,
+`compose.yaml`, 안내서와 `SHA256SUMS`를 만듭니다. 이미 있는 출력 폴더는
+덮어쓰지 않습니다. `docker load` 뒤에는 `node.env.example`에 생성된 이미지
+태그를 그대로 사용하세요. Docker가 archive를 읽을 때 이미지 ID를 정규화할
+수 있으므로 영수증의 원본 config digest로 태그를 바꾸지 않습니다.
+
 비밀번호는 화면에 저장하지 않고 입력받습니다. 이미지가 로컬에 없거나 볼륨 이름이 이미 사용 중이면 중단합니다.
 
 1. 이 컴퓨터에서 새 이미지를 빌드합니다.
