@@ -500,7 +500,8 @@ const copyProgressSaveInterval = 2 * time.Second
 // each NIC can have several requests outstanding (SMB multichannel also
 // pipelines requests). Keep the fan-out bounded so a large file does not turn
 // a peer with many advertised paths into an unbounded request pool. A single
-// path remains serial, which preserves the low-overhead fallback case.
+// path also uses a small bounded fan-out to keep the connection busy while
+// the peer reads and hashes other ranges.
 func (n *node) transferParallelism(peer string) int {
 	if peer == n.cfg.NodeID {
 		return 1
@@ -509,9 +510,6 @@ func (n *node) transferParallelism(peer string) int {
 	paths := len(n.peerOrigins[peer])
 	n.peerMu.RUnlock()
 	if paths < 1 {
-		return 1
-	}
-	if paths == 1 {
 		return 1
 	}
 	// Keep enough budget for the smallest useful range batch before selecting
@@ -523,6 +521,12 @@ func (n *node) transferParallelism(peer string) int {
 		budgetRequests = 1
 	}
 	return min(paths*4, min(8, budgetRequests))
+}
+
+func (n *node) hasMultipleOrigins(peer string) bool {
+	n.peerMu.RLock()
+	defer n.peerMu.RUnlock()
+	return len(n.peerOrigins[peer]) > 1
 }
 
 // rangeBatchChunks chooses a wire read size for the current peer. A large
@@ -560,6 +564,8 @@ func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta
 	}
 	rangeCount := (count + batch - 1) / batch
 	results := make(chan fetchedRange, rangeCount)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	for index := 0; index < count; index += batch {
 		index, chunkOffset := index, offset+int64(index)*chunkSize
 		parts := min(batch, count-index)
@@ -578,19 +584,32 @@ func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta
 		}()
 	}
 	chunks := make([][]byte, count)
+	var firstErr error
 	for range rangeCount {
 		result := <-results
 		if result.err != nil {
-			return nil, result.err
+			if firstErr == nil {
+				firstErr = result.err
+				cancel()
+			}
+			continue
+		}
+		if firstErr != nil {
+			continue
 		}
 		for part, data := range result.chunks {
 			index := result.index + part
 			want := min(chunkSize, meta.Size-(offset+int64(index)*chunkSize))
 			if int64(len(data)) != want {
-				return nil, errors.New("source returned unexpected chunk length")
+				firstErr = errors.New("source returned unexpected chunk length")
+				cancel()
+				break
 			}
 			chunks[index] = data
 		}
+	}
+	if firstErr != nil {
+		return nil, firstErr
 	}
 	return chunks, nil
 }

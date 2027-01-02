@@ -191,13 +191,10 @@ func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
 	}
 }
 
-func TestTransferParallelismUsesAdvertisedPathsAndKeepsSinglePathSerial(t *testing.T) {
+func TestTransferParallelismUsesAdvertisedPaths(t *testing.T) {
 	n, _ := connectionNode(t, "parallel-node")
 	for _, count := range []int{1, 2, 3, 4, 5} {
-		want := 1
-		if count > 1 {
-			want = min(count*4, 8)
-		}
+		want := min(count*4, 8)
 		origins := make([]string, count)
 		for index := range origins {
 			origins[index] = fmt.Sprintf("https://127.0.0.%d:1", index+1)
@@ -218,8 +215,8 @@ func TestRangeBatchScalesWithFileSizeAndRAMBudget(t *testing.T) {
 	if got := n.rangeBatchChunks("remote", 16*chunkSize); got != 4 {
 		t.Fatalf("small file batch = %d chunks, want 4", got)
 	}
-	if got := n.rangeBatchChunks("remote", 4<<30); got != maxRangeChunks {
-		t.Fatalf("large file batch = %d chunks, want %d", got, maxRangeChunks)
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 256 {
+		t.Fatalf("large file batch = %d chunks, want 256", got)
 	}
 
 	n.peerOrigins["remote"] = []string{
@@ -373,6 +370,47 @@ func TestRangeReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
 	a.peerMu.RUnlock()
 	if !backoff.After(time.Now()) {
 		t.Fatal("failed range origin was not temporarily disabled")
+	}
+}
+
+func TestRangeReadFallsBackAfterInterruptedBody(t *testing.T) {
+	a, _ := connectionNode(t, "interrupted-a")
+	b, primary := connectionNode(t, "interrupted-b")
+	data := bytes.Repeat([]byte("test-range-data!"), 16384)
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "partial.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	broken := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Header().Set("X-Range-SHA256", shaHex(data))
+		_, _ = w.Write(data[:128])
+	}))
+	broken.TLS = b.tls.Clone()
+	broken.StartTLS()
+	t.Cleanup(broken.Close)
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{broken.URL, primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "partial.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 1, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || !bytes.Equal(bytes.Join(chunks, nil), data) {
+		t.Fatalf("interrupted range recovery: %v", err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID][broken.URL]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("interrupted path was not marked unavailable")
 	}
 }
 

@@ -201,14 +201,14 @@ func (n *node) sourceChunk(ctx context.Context, ref sourceRef, meta fileMeta, of
 		// Chunk reads are idempotent. If one advertised internal path is
 		// temporarily unreachable, use the next path once. Never apply this
 		// fallback to mutations or to a completed HTTP response.
-		if attempt == 0 && n.transferParallelism(ref.Node) > 1 {
+		if attempt == 0 && n.hasMultipleOrigins(ref.Node) {
 			continue
 		}
 		return nil, err
 	}
 	defer r.Body.Close()
 	if r.StatusCode == http.StatusServiceUnavailable {
-		if n.transferParallelism(ref.Node) > 1 {
+		if n.hasMultipleOrigins(ref.Node) {
 			fallback, fallbackErr := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/chunk?"+q.Encode(), nil, nil, sourceIdentity)
 			if fallbackErr == nil {
 				r.Body.Close()
@@ -252,46 +252,49 @@ func (n *node) sourceRange(ctx context.Context, ref sourceRef, meta fileMeta, of
 	q.Set("offset", strconv.FormatInt(offset, 10))
 	q.Set("count", strconv.Itoa(count))
 	q.Set("version", meta.Version)
-	var r *http.Response
-	var err error
 	for attempt := 0; attempt < 2; attempt++ {
-		r, err = n.requestPinned(ctx, ref.Node, "GET", "/peer/source/range?"+q.Encode(), nil, nil, sourceIdentity)
-		if err == nil {
-			if r.StatusCode != http.StatusServiceUnavailable || attempt == 1 || n.transferParallelism(ref.Node) <= 1 {
-				break
+		r, err := n.requestPinned(ctx, ref.Node, "GET", "/peer/source/range?"+q.Encode(), nil, nil, sourceIdentity)
+		if err != nil {
+			if attempt == 0 && n.hasMultipleOrigins(ref.Node) && errors.Is(err, errPeerUnavailable) {
+				continue
 			}
+			return nil, err
+		}
+		if r.StatusCode == http.StatusServiceUnavailable {
 			r.Body.Close()
-			continue
+			if attempt == 0 && n.hasMultipleOrigins(ref.Node) {
+				continue
+			}
+			return nil, errPeerUnavailable
 		}
-		// Range reads are idempotent. If one advertised internal path is
-		// unreachable, try the next path once; mutations never use this.
-		if attempt == 0 && n.transferParallelism(ref.Node) > 1 {
-			continue
+		if r.StatusCode == http.StatusNotFound {
+			r.Body.Close()
+			return nil, errRangeUnsupported
 		}
-		return nil, err
+		want := min(int64(count)*chunkSize, meta.Size-offset)
+		if r.StatusCode != http.StatusOK || r.ContentLength != want {
+			r.Body.Close()
+			return nil, fmt.Errorf("source range unavailable (HTTP %d)", r.StatusCode)
+		}
+		data := make([]byte, want)
+		_, readErr := io.ReadFull(r.Body, data)
+		r.Body.Close()
+		if readErr != nil {
+			err = connectionError(ctx, readErr)
+			if attempt == 0 && n.hasMultipleOrigins(ref.Node) && errors.Is(err, errPeerUnavailable) {
+				if r.Request != nil && r.Request.URL != nil {
+					n.markOriginFailure(ref.Node, r.Request.URL.Scheme+"://"+r.Request.URL.Host)
+				}
+				continue
+			}
+			return nil, err
+		}
+		if r.Header.Get("X-Range-SHA256") != shaHex(data) {
+			return nil, errors.New("source range SHA-256 mismatch")
+		}
+		return splitRange(data, count)
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer r.Body.Close()
-	if r.StatusCode == http.StatusServiceUnavailable {
-		return nil, errPeerUnavailable
-	}
-	if r.StatusCode == http.StatusNotFound {
-		return nil, errRangeUnsupported
-	}
-	want := min(int64(count)*chunkSize, meta.Size-offset)
-	if r.StatusCode != http.StatusOK || r.ContentLength != want {
-		return nil, fmt.Errorf("source range unavailable (HTTP %d)", r.StatusCode)
-	}
-	data := make([]byte, want)
-	if _, err := io.ReadFull(r.Body, data); err != nil {
-		return nil, connectionError(ctx, err)
-	}
-	if r.Header.Get("X-Range-SHA256") != shaHex(data) {
-		return nil, errors.New("source range SHA-256 mismatch")
-	}
-	return splitRange(data, count)
+	return nil, errPeerUnavailable
 }
 
 func (n *node) serveSourceMeta(w http.ResponseWriter, r *http.Request) {
