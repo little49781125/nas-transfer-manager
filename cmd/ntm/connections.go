@@ -20,14 +20,17 @@ import (
 const peerRegistrationPrefix = "peer-registration/"
 const maxPeers = 16
 
+var errPeerBusy = errors.New("진행 중인 통신이 끝나면 다시 시도하세요.")
+
 // This public bundle contains no private key or administrator credential.
 // Its fingerprint must be compared with the other node over a trusted channel.
 type nodeIdentity struct {
-	Version     int    `json:"version"`
-	ID          string `json:"id"`
-	Origin      string `json:"origin"`
-	Fingerprint string `json:"fingerprint"`
-	Certificate string `json:"certificate"`
+	Version          int      `json:"version"`
+	ID               string   `json:"id"`
+	Origin           string   `json:"origin"`
+	AlternateOrigins []string `json:"alternate_origins,omitempty"`
+	Fingerprint      string   `json:"fingerprint"`
+	Certificate      string   `json:"certificate"`
 }
 
 type peerRegistration struct {
@@ -43,6 +46,9 @@ func validatePeerIdentity(identity nodeIdentity, current bool) (*x509.Certificat
 	if identity.Version != 1 || !ident.MatchString(identity.ID) || !validOrigin(identity.Origin) ||
 		!hexDigest(identity.Fingerprint) || len(identity.Certificate) > 12<<10 {
 		return nil, errors.New("invalid peer identity")
+	}
+	if validateAlternateOrigins(identity.Origin, identity.AlternateOrigins) != nil {
+		return nil, errors.New("invalid alternate peer origins")
 	}
 	location, _ := url.Parse(identity.Origin)
 	if runtime.GOOS == "windows" && !net.ParseIP(location.Hostname()).IsLoopback() {
@@ -63,13 +69,17 @@ func validatePeerIdentity(identity nodeIdentity, current bool) (*x509.Certificat
 	if !current {
 		now = cert.NotBefore
 	} // Expired registrations remain visible; TLS still rejects them.
-	for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
-		options := x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}
-		if usage == x509.ExtKeyUsageServerAuth {
-			options.DNSName = location.Hostname()
-		}
-		if _, err := cert.Verify(options); err != nil {
-			return nil, err
+	locations := append([]string{identity.Origin}, identity.AlternateOrigins...)
+	for _, origin := range locations {
+		location, _ := url.Parse(origin)
+		for _, usage := range []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth} {
+			options := x509.VerifyOptions{Roots: roots, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{usage}}
+			if usage == x509.ExtKeyUsageServerAuth {
+				options.DNSName = location.Hostname()
+			}
+			if _, err := cert.Verify(options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return cert, nil
@@ -90,20 +100,34 @@ func (n *node) installPeerLocked(peer peerConfig, pool *x509.CertPool) {
 		}}
 	// A manually trusted leaf may have a different issuer from the advertised CA names.
 	clientTLS.GetClientCertificate = func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return &n.tls.Certificates[0], nil }
+	// Keep enough idle TLS connections for the bounded multi-LAN fan-out. With
+	// only two idle slots, the fourth request on each advertised origin would
+	// repeatedly pay a TLS handshake after every range batch.
 	n.peers[peer.ID] = &http.Client{Transport: &http.Transport{TLSClientConfig: clientTLS,
-		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 2, IdleConnTimeout: 30 * time.Second},
+		DialContext:         lanDialContext(n.lanSources),
+		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
 		Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	n.origins[peer.ID], n.peerIDs[peer.Fingerprint], n.peerInfo[peer.ID] = peer.Origin, peer.ID, peer
+	n.peerOrigins[peer.ID] = append([]string{peer.Origin}, peer.AlternateOrigins...)
 }
 
 func (n *node) checkNewPeerLocked(identity nodeIdentity) error {
-	if len(n.peers) >= maxPeers || identity.ID == n.cfg.NodeID || identity.Origin == n.cfg.Origin ||
+	localOrigins := append([]string{n.cfg.Origin}, n.cfg.AlternateOrigins...)
+	newOrigins := append([]string{identity.Origin}, identity.AlternateOrigins...)
+	if len(n.peers) >= maxPeers || identity.ID == n.cfg.NodeID || slices.Contains(localOrigins, identity.Origin) ||
 		identity.Fingerprint == n.identity.Fingerprint || n.peers[identity.ID] != nil || n.peerIDs[identity.Fingerprint] != "" {
 		return errors.New("peer registration conflicts with an existing node")
 	}
-	for _, origin := range n.origins {
-		if origin == identity.Origin {
+	for _, origin := range newOrigins {
+		if slices.Contains(localOrigins, origin) {
 			return errors.New("peer origin is already registered")
+		}
+	}
+	for _, existing := range n.peerOrigins {
+		for _, origin := range append([]string{identity.Origin}, identity.AlternateOrigins...) {
+			if slices.Contains(existing, origin) {
+				return errors.New("peer origin is already registered")
+			}
 		}
 	}
 	return nil
@@ -112,7 +136,7 @@ func (n *node) checkNewPeerLocked(identity nodeIdentity) error {
 func (n *node) activatePeerLocked(identity nodeIdentity, cert *x509.Certificate) {
 	pool := n.trustPool.Clone()
 	pool.AddCert(cert)
-	n.installPeerLocked(peerConfig{identity.ID, identity.Origin, identity.Fingerprint}, pool)
+	n.installPeerLocked(peerConfig{ID: identity.ID, Origin: identity.Origin, AlternateOrigins: identity.AlternateOrigins, Fingerprint: identity.Fingerprint}, pool)
 	serverTLS := n.peerTLS.Clone()
 	serverTLS.ClientCAs = pool
 	n.trustPool, n.peerTLS = pool, serverTLS
@@ -198,15 +222,18 @@ func (n *node) sourceIdentity(id string) string {
 	if !ok || n.peerDraining[id] {
 		return ""
 	}
-	return endpointIdentity(info.ID, info.Origin, info.Fingerprint)
+	return endpointIdentity(info.ID, info.Origin, info.AlternateOrigins, info.Fingerprint)
 }
 
-func endpointIdentity(id, origin, fingerprint string) string {
-	return shaHex([]byte("ntm-source-v1\n" + id + "\n" + origin + "\n" + fingerprint))
+func endpointIdentity(id, origin string, alternate []string, fingerprint string) string {
+	if len(alternate) == 0 {
+		return shaHex([]byte("ntm-source-v1\n" + id + "\n" + origin + "\n" + fingerprint))
+	}
+	return shaHex([]byte("ntm-source-v2\n" + id + "\n" + origin + "\n" + strings.Join(alternate, "\n") + "\n" + fingerprint))
 }
 func (n *node) uploadTargetIdentity(id string) string {
 	if id == n.cfg.NodeID {
-		return endpointIdentity(n.identity.ID, n.identity.Origin, n.identity.Fingerprint)
+		return endpointIdentity(n.identity.ID, n.identity.Origin, n.identity.AlternateOrigins, n.identity.Fingerprint)
 	}
 	return n.sourceIdentity(id)
 }
@@ -248,7 +275,7 @@ func (n *node) removePeer(id, fingerprint, origin string) (int, error) {
 	// Stop new remote reads before waiting for existing work, preventing starvation.
 	n.peerDraining[id] = true
 	if n.peerInFlight[id] != 0 {
-		return 409, errors.New("새 통신을 차단했습니다. 진행 중인 통신이 끝나면 등록 해제를 다시 확인하세요.")
+		return 409, errPeerBusy
 	}
 	result, err := n.jobs.db.Exec("DELETE FROM settings WHERE key=?", peerRegistrationPrefix+id)
 	if err != nil {
@@ -261,6 +288,9 @@ func (n *node) removePeer(id, fingerprint, origin string) (int, error) {
 	n.peers[id].CloseIdleConnections()
 	delete(n.peers, id)
 	delete(n.origins, id)
+	delete(n.peerOrigins, id)
+	delete(n.peerNextOrigin, id)
+	delete(n.originBackoff, id)
 	delete(n.peerIDs, info.Fingerprint)
 	delete(n.peerInfo, id)
 	delete(n.peerCerts, id)
@@ -318,7 +348,25 @@ func (n *node) connectionRoutes(admin, peer func(string, http.HandlerFunc)) {
 			fail(w, 400, "서버와 지문을 확인하세요.")
 			return
 		}
+		deadline := time.NewTimer(6 * time.Second)
+		defer deadline.Stop()
+		retry := time.NewTicker(100 * time.Millisecond)
+		defer retry.Stop()
 		status, err := n.removePeer(input.ID, input.Fingerprint, input.Origin)
+		for errors.Is(err, errPeerBusy) {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-deadline.C:
+				fail(w, status, err.Error())
+				return
+			case <-retry.C:
+				if r.Context().Err() != nil {
+					return
+				}
+				status, err = n.removePeer(input.ID, input.Fingerprint, input.Origin)
+			}
+		}
 		if err != nil {
 			fail(w, status, err.Error())
 			return
@@ -342,9 +390,15 @@ func (n *node) connectionRoutes(admin, peer func(string, http.HandlerFunc)) {
 		var other nodeIdentity
 		err := n.peerJSON(r.Context(), id, "GET", "/peer/identity", nil, &other)
 		state := "connected"
-		if err != nil {
+		var rejection *peerRejection
+		switch {
+		case errors.Is(err, errPeerIdentity):
+			state = "identity_mismatch"
+		case errors.As(err, &rejection):
+			state = "registration_rejected"
+		case err != nil:
 			state = "unavailable"
-		} else if other.ID != id || other.Origin != info.Origin || other.Fingerprint != info.Fingerprint || other.Version != 1 {
+		case other.ID != id || other.Origin != info.Origin || other.Fingerprint != info.Fingerprint || other.Version != 1:
 			state = "identity_mismatch"
 		}
 		sendJSON(w, 200, map[string]string{"id": id, "state": state})

@@ -14,9 +14,9 @@ $ntmBin = Join-Path $env:TEMP 'ntm-mvp-binaries'
 New-Item -ItemType Directory -Force -Path $ntmBin | Out-Null
 Push-Location $ntmProject
 try {
-    & $ntmGo build -o (Join-Path $ntmBin 'ntm.exe') ./cmd/ntm
+    & $ntmGo build -buildvcs=false -o (Join-Path $ntmBin 'ntm.exe') ./cmd/ntm
     if ($LASTEXITCODE -ne 0) { throw 'Node build failed.' }
-    & $ntmGo build -o (Join-Path $ntmBin 'ntm-demo.exe') ./cmd/ntm-demo
+    & $ntmGo build -buildvcs=false -o (Join-Path $ntmBin 'ntm-demo.exe') ./cmd/ntm-demo
     if ($LASTEXITCODE -ne 0) { throw 'Demo launcher build failed.' }
     $ntmDemoArguments = @('-binary', (Join-Path $ntmBin 'ntm.exe'), '-port-a', [string]$PortA, '-port-b', [string]$PortB)
     if ($Unpaired) { $ntmDemoArguments += '-unpaired' }

@@ -5,7 +5,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,27 +25,74 @@ type exportConfig struct {
 }
 
 type peerConfig struct {
-	ID          string `json:"id"`
-	Origin      string `json:"origin"`
-	Fingerprint string `json:"fingerprint"`
+	ID               string   `json:"id"`
+	Origin           string   `json:"origin"`
+	AlternateOrigins []string `json:"alternate_origins,omitempty"`
+	Fingerprint      string   `json:"fingerprint"`
 }
 
 type config struct {
-	configFile    string
-	NodeID        string           `json:"node_id"`
-	Listen        string           `json:"listen"`
-	Origin        string           `json:"origin"`
-	StateDir      string           `json:"state_dir"`
-	AdminHashFile string           `json:"admin_hash_file"`
-	TLSCert       string           `json:"tls_cert"`
-	TLSKey        string           `json:"tls_key"`
-	PeerCA        string           `json:"peer_ca"`
-	Exports       []exportConfig   `json:"exports"`
-	Peers         []peerConfig     `json:"peers"`
-	Discovery     *discoveryConfig `json:"discovery,omitempty"`
+	configFile       string
+	NodeID           string           `json:"node_id"`
+	Listen           string           `json:"listen"`
+	Origin           string           `json:"origin"`
+	AlternateOrigins []string         `json:"alternate_origins,omitempty"`
+	StateDir         string           `json:"state_dir"`
+	AdminHashFile    string           `json:"admin_hash_file"`
+	TLSCert          string           `json:"tls_cert"`
+	TLSKey           string           `json:"tls_key"`
+	PeerCA           string           `json:"peer_ca"`
+	Exports          []exportConfig   `json:"exports"`
+	Peers            []peerConfig     `json:"peers"`
+	Discovery        *discoveryConfig `json:"discovery,omitempty"`
+	// TransferBufferMiB is a safety budget for in-memory range reads. It is a
+	// cap, not a reservation; the transfer still uses only the bounded number
+	// of active requests needed by the advertised paths.
+	TransferBufferMiB int64 `json:"transfer_buffer_mib,omitempty"`
 }
 
 var ident = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+
+const maxAlternateOrigins = 3
+
+const (
+	defaultTransferBufferMiB = 1024
+	minTransferBufferMiB     = 16
+	maxTransferBufferMiB     = 4096
+)
+
+func (c config) transferBufferBytes() int64 {
+	mib := c.TransferBufferMiB
+	if mib == 0 {
+		mib = defaultTransferBufferMiB
+	}
+	return mib * 1 << 20
+}
+
+func validateAlternateOrigins(primary string, alternates []string) error {
+	seen := map[string]bool{primary: true}
+	if len(alternates) > maxAlternateOrigins {
+		return errors.New("too many alternate HTTPS origins")
+	}
+	for _, origin := range alternates {
+		if !validOrigin(origin) || seen[origin] {
+			return errors.New("invalid or duplicate alternate HTTPS origin")
+		}
+		u, _ := url.Parse(origin)
+		// Alternate paths are the optional multi-LAN feature. Keep them on
+		// private/local interfaces; a public address or an unresolved DNS name
+		// must never silently become a parallel transfer route.
+		ip := net.ParseIP(u.Hostname())
+		if ip == nil || !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() {
+			return errors.New("alternate HTTPS origins must be private IP addresses")
+		}
+		if runtime.GOOS == "windows" && !net.ParseIP(u.Hostname()).IsLoopback() {
+			return errors.New("native Windows alternate origins require loopback addresses")
+		}
+		seen[origin] = true
+	}
+	return nil
+}
 
 func hexDigest(value string) bool {
 	_, err := hex.DecodeString(value)
@@ -125,13 +174,19 @@ func (c config) validate() error {
 		!filepath.IsAbs(c.StateDir) || c.TLSCert == "" || c.TLSKey == "" || c.PeerCA == "" || c.AdminHashFile == "" {
 		return errors.New("missing or invalid node, listen, HTTPS, TLS or state configuration")
 	}
+	if err := validateAlternateOrigins(c.Origin, c.AlternateOrigins); err != nil {
+		return err
+	}
+	if c.TransferBufferMiB != 0 && (c.TransferBufferMiB < minTransferBufferMiB || c.TransferBufferMiB > maxTransferBufferMiB) {
+		return fmt.Errorf("transfer buffer must be between %d and %d MiB", minTransferBufferMiB, maxTransferBufferMiB)
+	}
 	if len(c.Peers) > maxPeers {
 		return errors.New("too many configured peers")
 	}
 	ids, certs := map[string]bool{c.NodeID: true}, make(map[string]bool)
 	for _, p := range c.Peers {
 		if !ident.MatchString(p.ID) || ids[p.ID] || certs[p.Fingerprint] || !validOrigin(p.Origin) ||
-			p.Origin == c.Origin || !hexDigest(p.Fingerprint) {
+			p.Origin == c.Origin || !hexDigest(p.Fingerprint) || validateAlternateOrigins(p.Origin, p.AlternateOrigins) != nil {
 			return errors.New("invalid or duplicate peer registration")
 		}
 		ids[p.ID], certs[p.Fingerprint] = true, true

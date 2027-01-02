@@ -153,13 +153,26 @@ func openJobDatabase(dir string) (*sql.DB, error) {
 
 func (s *jobStore) decodeSaved(id string, raw []byte) (job, error) {
 	var item job
-	if len(raw) > 64<<10 || parseJSON(bytes.NewReader(raw), &item) != nil ||
-		item.Spec.ID != id || !savedSpec(item.Spec, s.node.cfg.NodeID) ||
+	if len(raw) > 64<<10 || parseJSON(bytes.NewReader(raw), &item) != nil {
+		return job{}, errors.New("invalid saved job")
+	}
+	limit := maxFileSize
+	// Folder progress records store the aggregate size, not one file's size.
+	if item.Spec.Directory {
+		limit = maxTreeBytes
+	}
+	if item.Spec.ID != id || !savedSpec(item.Spec, s.node.cfg.NodeID) ||
 		item.SourceIdentity != "" && !hexDigest(item.SourceIdentity) ||
 		item.Spec.ExpectedSourceIdentity != "" && item.Spec.Source.Node != s.node.cfg.NodeID && item.Spec.ExpectedSourceIdentity != item.SourceIdentity ||
-		item.Meta.Version != "" && (item.Meta.Size < 0 || item.Meta.Size > maxFileSize ||
+		item.Meta.Version != "" && (item.Meta.Size < 0 || item.Meta.Size > limit ||
 			!hexDigest(item.Meta.Version) || !hexDigest(item.Meta.SHA256)) {
 		return job{}, errors.New("invalid saved job")
+	}
+	if p := item.PendingSource; p != nil && (item.Spec.Upload || item.Spec.Directory ||
+		item.Meta.Version != "" || item.State == "complete" || item.ReceivedSHA256 != "" ||
+		p.Size < 0 || p.Size > maxFileSize || !hexDigest(p.Version) || p.SHA256 != "" ||
+		p.Modified.IsZero() || item.Done < 0 || item.Done > p.Size) {
+		return job{}, errors.New("invalid pending source snapshot")
 	}
 	if item.Spec.Directory && (item.Tree != nil && !validTreeSummary(item.Tree) || item.State == "complete" && (item.Tree == nil || item.Tree.ManifestSHA256 == "" || item.Tree.Verified != item.Tree.Files)) || !item.Spec.Directory && item.Tree != nil {
 		return job{}, errors.New("invalid saved folder summary")

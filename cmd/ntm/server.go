@@ -40,6 +40,9 @@ type node struct {
 	shareCandidates map[string]shareCandidate
 	peers           map[string]*http.Client
 	origins         map[string]string
+	peerOrigins     map[string][]string
+	peerNextOrigin  map[string]uint64
+	originBackoff   map[string]map[string]time.Time
 	peerIDs         map[string]string
 	auth            *adminAuth
 	tls             *tls.Config
@@ -47,6 +50,7 @@ type node struct {
 	peerMu          sync.RWMutex
 	peerInfo        map[string]peerConfig
 	peerTLS         *tls.Config
+	lanSources      map[string]net.IP
 	trustPool       *x509.CertPool
 	identity        nodeIdentity
 	peerInFlight    map[string]int
@@ -61,6 +65,8 @@ type node struct {
 
 var errPeerIdentity = errors.New("peer certificate verification failed")
 var errPeerUnavailable = errors.New("peer connection temporarily unavailable")
+
+const originBackoffDuration = 15 * time.Second
 
 func connectionError(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
@@ -80,7 +86,7 @@ func connectionError(ctx context.Context, err error) error {
 	var timeout net.Error
 	if errors.As(err, &operation) || errors.As(err, &timeout) && timeout.Timeout() ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return errPeerUnavailable
 	}
 	return err
@@ -94,6 +100,27 @@ type peerBody struct {
 func (body peerBody) Close() error {
 	defer body.cancel()
 	return body.ReadCloser.Close()
+}
+
+// The overall range deadline permits a large active stream. The idle timer
+// separately detects a lost path, including a request waiting for headers.
+type rangeIdleBody struct {
+	io.ReadCloser
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (b *rangeIdleBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.idle)
+	}
+	return n, err
+}
+
+func (b *rangeIdleBody) Close() error {
+	b.timer.Stop()
+	return b.ReadCloser.Close()
 }
 func certificateDigest(raw []byte) string {
 	digest := sha256.Sum256(raw)
@@ -136,13 +163,17 @@ func openNode(cfg config) (*node, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid peer CA certificates")
 	}
-	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string),
+	lanSources, _, err := lanSourcesFromEnv(cfg)
+	if err != nil {
+		return nil, err
+	}
+	n := &node{cfg: cfg, lanSources: lanSources, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64), originBackoff: make(map[string]map[string]time.Time),
 		peers: make(map[string]*http.Client), peerIDs: make(map[string]string), auth: auth,
 		peerInfo: make(map[string]peerConfig), trustPool: pool, baseTrustPool: pool,
 		peerInFlight: make(map[string]int), peerCerts: make(map[string]*x509.Certificate), peerDraining: make(map[string]bool),
 		tls: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert},
 			ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: pool}}
-	n.identity = nodeIdentity{Version: 1, ID: cfg.NodeID, Origin: cfg.Origin,
+	n.identity = nodeIdentity{Version: 1, ID: cfg.NodeID, Origin: cfg.Origin, AlternateOrigins: append([]string(nil), cfg.AlternateOrigins...),
 		Fingerprint: certificateDigest(cert.Certificate[0]), Certificate: certificatePEM(cert.Certificate[0])}
 	if _, err := rand.Read(n.pageKey[:]); err != nil {
 		n.close()
@@ -227,6 +258,8 @@ func (n *node) requestHeaders(ctx context.Context, peer, method, path string, bo
 	return n.requestPinned(ctx, peer, method, path, body, headers, "")
 }
 
+type rangeLaneKey struct{}
+
 func (n *node) requestPinned(ctx context.Context, peer, method, path string, body any, headers http.Header, expectedIdentity string) (*http.Response, error) {
 	n.peerMu.Lock()
 	client := n.peers[peer]
@@ -234,11 +267,29 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		client = nil
 	}
 	info := n.peerInfo[peer]
-	identityMismatch := expectedIdentity != "" && expectedIdentity != endpointIdentity(info.ID, info.Origin, info.Fingerprint)
+	identityMismatch := expectedIdentity != "" && expectedIdentity != endpointIdentity(info.ID, info.Origin, info.AlternateOrigins, info.Fingerprint)
 	if identityMismatch {
 		client = nil
 	}
 	origin := n.origins[peer]
+	if candidates := n.peerOrigins[peer]; len(candidates) > 0 && !primaryRead(ctx) {
+		start := n.peerNextOrigin[peer] % uint64(len(candidates))
+		n.peerNextOrigin[peer]++
+		if lane, ok := ctx.Value(rangeLaneKey{}).(int); ok && lane >= 0 && strings.HasPrefix(path, "/peer/source/range?") {
+			start = uint64(lane) % uint64(len(candidates))
+		}
+		// Probe the next address if every path is cooling down.
+		origin = candidates[start]
+		now := time.Now()
+		for step := range len(candidates) {
+			candidate := candidates[(int(start)+step)%len(candidates)]
+			if until := n.originBackoff[peer][candidate]; until.After(now) {
+				continue
+			}
+			origin = candidate
+			break
+		}
+	}
 	if client != nil {
 		if n.peerInFlight == nil {
 			n.peerInFlight = make(map[string]int)
@@ -252,7 +303,14 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		}
 		return nil, errors.New("peer is not registered")
 	}
-	release := sync.OnceFunc(func() { n.peerMu.Lock(); n.peerInFlight[peer]--; n.peerMu.Unlock() })
+	release := sync.OnceFunc(func() {
+		n.peerMu.Lock()
+		n.peerInFlight[peer]--
+		if n.peerInFlight[peer] == 0 && n.peerDraining[peer] {
+			delete(n.peerDraining, peer)
+		}
+		n.peerMu.Unlock()
+	})
 	attached := false
 	defer func() {
 		if !attached {
@@ -272,6 +330,10 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		timeout = 30 * time.Second
 	} else if strings.HasPrefix(path, "/peer/source/chunk?") {
 		timeout = 20 * time.Second
+	} else if strings.HasPrefix(path, "/peer/source/range?") {
+		// Large sequential ranges can legitimately take longer than 20 seconds
+		// on a single LAN. Cancellation and the client deadline still apply.
+		timeout = 15 * time.Minute
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	var payload io.Reader
@@ -309,14 +371,50 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	}
 	req.Header.Set("X-NTM-Node", n.cfg.NodeID)
 	req.Header.Set("X-NTM-Target", peer)
+	var idleTimer *time.Timer
+	const rangeIdleTimeout = 20 * time.Second
+	if strings.HasPrefix(path, "/peer/source/range?") {
+		idleTimer = time.AfterFunc(rangeIdleTimeout, cancel)
+	}
 	response, err := client.Do(req)
 	if err != nil {
+		if idleTimer != nil {
+			idleTimer.Stop()
+		}
+		cause := connectionError(ctx, err)
+		if errors.Is(cause, errPeerUnavailable) {
+			n.markOriginFailure(peer, origin)
+		}
 		cancel()
-		return nil, connectionError(ctx, err)
+		return nil, cause
 	}
+	n.clearOriginFailure(peer, origin)
 	response.Body = peerBody{response.Body, func() { cancel(); release() }}
+	if idleTimer != nil {
+		response.Body = &rangeIdleBody{response.Body, idleTimer, rangeIdleTimeout}
+	}
 	attached = true
 	return response, nil
+}
+
+func (n *node) markOriginFailure(peer, origin string) {
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	if n.originBackoff[peer] == nil {
+		n.originBackoff[peer] = make(map[string]time.Time)
+	}
+	n.originBackoff[peer][origin] = time.Now().Add(originBackoffDuration)
+}
+
+func (n *node) clearOriginFailure(peer, origin string) {
+	n.peerMu.Lock()
+	defer n.peerMu.Unlock()
+	if paths := n.originBackoff[peer]; paths != nil {
+		delete(paths, origin)
+		if len(paths) == 0 {
+			delete(n.originBackoff, peer)
+		}
+	}
 }
 
 func (n *node) peerJSON(ctx context.Context, peer, method, path string, input, output any) error {
@@ -411,7 +509,14 @@ func (n *node) peer(w http.ResponseWriter, r *http.Request, next http.HandlerFun
 		fail(w, http.StatusForbidden, "등록된 노드 인증서가 필요합니다.")
 		return
 	}
-	defer func() { n.peerMu.Lock(); n.peerInFlight[id]--; n.peerMu.Unlock() }()
+	defer func() {
+		n.peerMu.Lock()
+		n.peerInFlight[id]--
+		if n.peerInFlight[id] == 0 && n.peerDraining[id] {
+			delete(n.peerDraining, id)
+		}
+		n.peerMu.Unlock()
+	}()
 	next(w, r)
 }
 
@@ -576,7 +681,17 @@ func (n *node) handler() http.Handler {
 	n.uploadRoutes(admin, peer)
 	n.searchRoutes(admin, peer)
 	admin("POST /api/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, false) })
+	admin("POST /api/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, false) })
+	admin("POST /api/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, false, true) })
+	admin("POST /api/files/restore", func(w http.ResponseWriter, r *http.Request) { n.restoreFileHandler(w, r, false) })
+	admin("POST /api/files/purge", func(w http.ResponseWriter, r *http.Request) { n.purgeTrashHandler(w, r, false) })
+	admin("GET /api/trash", func(w http.ResponseWriter, r *http.Request) { n.trashListHandler(w, r, false) })
 	peer("POST /peer/folders", func(w http.ResponseWriter, r *http.Request) { n.createFolderHandler(w, r, true) })
+	peer("POST /peer/files/remove", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, false) })
+	peer("POST /peer/files/rename", func(w http.ResponseWriter, r *http.Request) { n.mutateFileHandler(w, r, true, true) })
+	peer("POST /peer/files/restore", func(w http.ResponseWriter, r *http.Request) { n.restoreFileHandler(w, r, true) })
+	peer("POST /peer/files/purge", func(w http.ResponseWriter, r *http.Request) { n.purgeTrashHandler(w, r, true) })
+	peer("GET /peer/trash", func(w http.ResponseWriter, r *http.Request) { n.trashListHandler(w, r, true) })
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")

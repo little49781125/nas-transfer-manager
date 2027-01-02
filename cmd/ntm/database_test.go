@@ -34,6 +34,30 @@ func legacyJob() job {
 		State: "running", Updated: time.Now()}
 }
 
+func TestSavedFolderAcceptsAggregateAboveFileLimit(t *testing.T) {
+	n := databaseNode(t)
+	s := &jobStore{node: n}
+	item := legacyJob()
+	item.Spec.Directory = true
+	item.State = "paused"
+	item.Meta.Size = 64<<30 + 1
+	item.Meta.Version = shaHex([]byte("version"))
+	item.Meta.SHA256 = shaHex([]byte("hash"))
+	raw, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.decodeSaved(item.Spec.ID, raw); err != nil {
+		t.Fatalf("large folder job rejected: %v", err)
+	}
+	item.Spec.Directory = false
+	item.Meta.Size = maxFileSize + 1
+	raw, _ = json.Marshal(item)
+	if _, err := s.decodeSaved(item.Spec.ID, raw); err == nil {
+		t.Fatal("oversized file job accepted")
+	}
+}
+
 func writeLegacy(t *testing.T, n *node, item job) string {
 	t.Helper()
 	dir := filepath.Join(n.cfg.StateDir, item.Spec.ID)

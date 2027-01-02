@@ -6,12 +6,12 @@ x-runtime: &runtime
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
   ipc: none
-  mem_limit: 256m
-  memswap_limit: 256m
+  mem_limit: ${NTM_MEMORY_LIMIT:-1g}
+  memswap_limit: ${NTM_MEMORY_LIMIT:-1g}
   cpu_shares: 128
   environment:
     GOMAXPROCS: '1'
-    GOMEMLIMIT: 128MiB
+    GOMEMLIMIT: ${NTM_GO_MEMORY_LIMIT:-768MiB}
     TMPDIR: /tmp
   tmpfs:
     - /tmp:rw,noexec,nosuid,nodev,size=16m,uid=61042,gid=61042,mode=0700
@@ -33,7 +33,7 @@ services:
     network_mode: none
     stdin_open: true
     tty: false
-    command: [-init-managed, /data, -node-id, '${NTM_NODE_ID:?Set a node ID}', -listen, '0.0.0.0:8443', -origin, '${NTM_ORIGIN:?Set the HTTPS origin}']
+    command: [-init-managed, /data, -node-id, '${NTM_NODE_ID:?Set a node ID}', -listen, '0.0.0.0:8443', -origin, '${NTM_ORIGIN:?Set the HTTPS origin}', -origin-alternates, '${NTM_ORIGIN_ALTERNATES:-}', -transfer-buffer-mib, '${NTM_TRANSFER_BUFFER_MIB:-1024}']
   app:
     <<: *runtime
     command: [-config, /data/node/config/node.json]
@@ -43,3 +43,14 @@ volumes:
   appdata:
     external: true
     name: ${NTM_DATA_VOLUME:?Create a new private named volume first}
+
+# Keep the app-to-app network predictable. Pick a free private subnet that is
+# allowed by the NAS firewall on both nodes. Do not overlap the LAN or Docker
+# networks already in use on the host.
+networks:
+  default:
+    name: ${NTM_NETWORK_NAME:-ntm-private}
+    driver: bridge
+    ipam:
+      config:
+        - subnet: ${NTM_NETWORK_SUBNET:-172.30.0.0/28}

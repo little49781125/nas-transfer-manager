@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,7 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/http"
@@ -16,7 +19,9 @@ import (
 	"net/http/httptrace"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -115,7 +120,7 @@ func TestManualPeerRegistrationRequiresBothApprovalsAndSurvivesRestart(t *testin
 	}
 	reopened.close()
 	combined := a.cfg
-	combined.Peers = []peerConfig{{b.identity.ID, b.identity.Origin, b.identity.Fingerprint}}
+	combined.Peers = []peerConfig{{ID: b.identity.ID, Origin: b.identity.Origin, Fingerprint: b.identity.Fingerprint}}
 	fromBoth, err := openNode(combined)
 	if err != nil {
 		t.Fatal("identical file and DB registration rejected", err)
@@ -152,6 +157,302 @@ func TestPeerBundleRejectsTamperedCertificateAndWrongHostname(t *testing.T) {
 	identity.Certificate = "unrelated sensitive text\n" + identity.Certificate
 	if _, err := validatePeerIdentity(identity, true); err == nil {
 		t.Fatal("PEM preamble accepted")
+	}
+}
+
+func TestAlternateOriginsAreBoundedAndDistinct(t *testing.T) {
+	if err := validateAlternateOrigins("https://127.0.0.1:18543", []string{"https://127.0.0.2:18543", "https://127.0.0.3:18543", "https://127.0.0.4:18543"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, origins := range [][]string{
+		{"https://127.0.0.1:18543"},
+		{"https://127.0.0.2:18543", "https://127.0.0.2:18543"},
+		{"https://127.0.0.2:18543", "https://127.0.0.3:18543", "https://127.0.0.4:18543", "https://127.0.0.5:18543"},
+	} {
+		if err := validateAlternateOrigins("https://127.0.0.1:18543", origins); err == nil {
+			t.Fatal("invalid alternate origins accepted", origins)
+		}
+	}
+	for _, origin := range []string{"https://8.8.8.8:18543", "https://example.com:18543"} {
+		if err := validateAlternateOrigins("https://127.0.0.1:18543", []string{origin}); err == nil {
+			t.Fatal("public alternate origin accepted", origin)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := validateAlternateOrigins("https://192.168.0.153:18543", []string{"https://192.168.0.152:18543"}); err != nil {
+			t.Fatal("remu private alternate origin rejected:", err)
+		}
+		if err := validateAlternateOrigins("https://192.168.0.237:18543", []string{"https://192.168.0.238:18543"}); err != nil {
+			t.Fatal("ramu private alternate origin rejected:", err)
+		}
+		if err := validateAlternateOrigins("https://192.168.0.154:18543", []string{"https://10.0.0.154:18543", "https://172.16.0.154:18543"}); err != nil {
+			t.Fatal("private alternate origins rejected:", err)
+		}
+	}
+}
+
+func TestTransferParallelismUsesAdvertisedPaths(t *testing.T) {
+	n, _ := connectionNode(t, "parallel-node")
+	for _, count := range []int{1, 2, 3, 4, 5} {
+		want := min(count*4, 8)
+		origins := make([]string, count)
+		for index := range origins {
+			origins[index] = fmt.Sprintf("https://127.0.0.%d:1", index+1)
+		}
+		n.peerOrigins["remote"] = origins
+		if got := n.transferParallelism("remote"); got != want {
+			t.Fatalf("parallel path count for %d origins = %d, want %d", count, got, want)
+		}
+	}
+	if got := n.transferParallelism(n.cfg.NodeID); got != 1 {
+		t.Fatalf("local path count = %d, want 1", got)
+	}
+}
+
+func TestRangeBatchScalesWithFileSizeAndRAMBudget(t *testing.T) {
+	n, _ := connectionNode(t, "range-budget")
+	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1"}
+	if got := n.rangeBatchChunks("remote", 16*chunkSize); got != 4 {
+		t.Fatalf("small file batch = %d chunks, want 4", got)
+	}
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 256 {
+		t.Fatalf("large file batch = %d chunks, want 256", got)
+	}
+
+	n.peerOrigins["remote"] = []string{
+		"https://127.0.0.1:1", "https://127.0.0.2:1",
+	}
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 128 {
+		t.Fatalf("two-path batch = %d chunks, want 128", got)
+	}
+	n.cfg.TransferBufferMiB = minTransferBufferMiB
+	if got := n.rangeBatchChunks("remote", 4<<30); got != 4 {
+		t.Fatalf("small-budget batch = %d chunks, want 4", got)
+	}
+}
+
+func TestRangeBatchHandlesLargestRepresentableFile(t *testing.T) {
+	n, _ := connectionNode(t, "large-budget")
+	n.peerOrigins["remote"] = []string{"https://127.0.0.1:1", "https://127.0.0.2:1"}
+	if got := n.rangeBatchChunks("remote", maxFileSize); got != 128 {
+		t.Fatalf("largest file batch = %d chunks, want 128", got)
+	}
+}
+
+func TestAlternateOriginsReceiveRoundRobinRequests(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	var alternateCalls atomic.Int32
+	secondary := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		alternateCalls.Add(1)
+		b.handler().ServeHTTP(w, r)
+	}))
+	secondary.TLS = b.tls
+	secondary.StartTLS()
+	t.Cleanup(secondary.Close)
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{primary.URL, secondary.URL}
+	a.peerMu.Unlock()
+	for range 6 {
+		var identity nodeIdentity
+		if err := a.peerJSON(context.Background(), b.cfg.NodeID, "GET", "/peer/identity", nil, &identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := alternateCalls.Load(); got != 3 {
+		t.Fatalf("alternate origin request count = %d, want 3", got)
+	}
+}
+
+func TestFourOriginsReceiveRequests(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	var calls [3]atomic.Int32
+	origins := []string{primary.URL}
+	for i := range calls {
+		i := i
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls[i].Add(1)
+			b.handler().ServeHTTP(w, r)
+		}))
+		server.TLS = b.tls
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		origins = append(origins, server.URL)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = origins
+	a.peerMu.Unlock()
+	for range 8 {
+		var identity nodeIdentity
+		if err := a.peerJSON(context.Background(), b.cfg.NodeID, "GET", "/peer/identity", nil, &identity); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range calls {
+		if got := calls[i].Load(); got != 2 {
+			t.Fatalf("alternate %d received %d requests, want 2", i, got)
+		}
+	}
+}
+
+func TestChunkReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, primary := connectionNode(t, "node-b")
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "chunk.txt"), []byte("internal path fallback"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{"https://127.0.0.1:1", primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "chunk.txt"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := a.sourceChunk(context.Background(), ref, meta, 0, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || string(data) != "internal path fallback" {
+		t.Fatalf("fallback chunk = %q, err=%v", data, err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID]["https://127.0.0.1:1"]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("failed origin was not temporarily disabled")
+	}
+}
+
+func TestRangeReadFallsBackToNextAdvertisedOrigin(t *testing.T) {
+	a, _ := connectionNode(t, "range-fallback-a")
+	b, primary := connectionNode(t, "range-fallback-b")
+	data := bytes.Repeat([]byte("range fallback\n"), int(4*chunkSize/int64(len("range fallback\n"))))
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "range-fallback.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{"https://127.0.0.1:1", primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "range-fallback.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 4, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || len(chunks) != 4 || !bytes.Equal(bytes.Join(chunks, nil), data) {
+		t.Fatalf("range fallback = %d chunks, err=%v", len(chunks), err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID]["https://127.0.0.1:1"]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("failed range origin was not temporarily disabled")
+	}
+}
+
+func TestRangeReadFallsBackAfterInterruptedBody(t *testing.T) {
+	a, _ := connectionNode(t, "interrupted-a")
+	b, primary := connectionNode(t, "interrupted-b")
+	data := bytes.Repeat([]byte("test-range-data!"), 16384)
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "partial.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	broken := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Header().Set("X-Range-SHA256", shaHex(data))
+		_, _ = w.Write(data[:128])
+	}))
+	broken.TLS = b.tls.Clone()
+	broken.StartTLS()
+	t.Cleanup(broken.Close)
+	a.peerMu.Lock()
+	a.peerOrigins[b.cfg.NodeID] = []string{broken.URL, primary.URL}
+	a.peerMu.Unlock()
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "partial.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 1, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || !bytes.Equal(bytes.Join(chunks, nil), data) {
+		t.Fatalf("interrupted range recovery: %v", err)
+	}
+	a.peerMu.RLock()
+	backoff := a.originBackoff[b.cfg.NodeID][broken.URL]
+	a.peerMu.RUnlock()
+	if !backoff.After(time.Now()) {
+		t.Fatal("interrupted path was not marked unavailable")
+	}
+}
+
+func TestRangeReadKeepsMiBCheckpointsButCoalescesWireReads(t *testing.T) {
+	a, _ := connectionNode(t, "range-a")
+	b, _ := connectionNode(t, "range-b")
+	data := append(bytes.Repeat([]byte("range-data-"), int(4*chunkSize/int64(len("range-data-")))), []byte("tail")...)
+	if err := os.WriteFile(filepath.Join(b.cfg.Exports[0].Path, "range.bin"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := a.registerPeer(peerRegistration{b.identity, b.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if status, err := b.registerPeer(peerRegistration{a.identity, a.identity.Fingerprint}); status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	ref := sourceRef{Node: b.cfg.NodeID, Share: "files", Path: "range.bin"}
+	meta, err := b.localMeta(context.Background(), ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks, err := a.sourceRange(context.Background(), ref, meta, 0, 4, a.sourceIdentity(b.cfg.NodeID))
+	if err != nil || len(chunks) != 4 {
+		t.Fatalf("range read = %d chunks, err=%v", len(chunks), err)
+	}
+	joined := bytes.Join(chunks, nil)
+	if !bytes.Equal(joined, data[:4*chunkSize]) {
+		t.Fatal("coalesced range did not preserve chunk boundaries or bytes")
+	}
+}
+
+func TestEndpointIdentityPreservesLegacySinglePathAndPinsAlternates(t *testing.T) {
+	legacy := endpointIdentity("node", "https://127.0.0.1:8443", nil, strings.Repeat("a", 64))
+	if legacy != shaHex([]byte("ntm-source-v1\nnode\nhttps://127.0.0.1:8443\n"+strings.Repeat("a", 64))) {
+		t.Fatal("single-path identity changed compatibility format")
+	}
+	withAlternate := endpointIdentity("node", "https://127.0.0.1:8443", []string{"https://127.0.0.2:8443"}, strings.Repeat("a", 64))
+	if withAlternate == legacy {
+		t.Fatal("alternate path was not pinned into identity")
+	}
+	if withAlternate == endpointIdentity("node", "https://127.0.0.1:8443", []string{"https://127.0.0.3:8443"}, strings.Repeat("a", 64)) {
+		t.Fatal("different alternate path reused identity")
 	}
 }
 
@@ -232,6 +533,50 @@ func TestPeerRemovalPreservesBusyJobsAndRevokesExistingConnections(t *testing.T)
 	}
 	if err := b.peerJSON(context.Background(), "node-a", "GET", "/peer/identity", nil, &identity); err != nil {
 		t.Fatal("fresh trust not active", err)
+	}
+}
+
+func TestPeerRemovalCompletesWithinOriginalRequest(t *testing.T) {
+	a, _ := connectionNode(t, "node-a")
+	b, _ := connectionNode(t, "node-b")
+	for _, pair := range [][2]*node{{a, b}, {b, a}} {
+		if status, err := pair[0].registerPeer(peerRegistration{pair[1].identity, pair[1].identity.Fingerprint}); status != 200 || err != nil {
+			t.Fatal(status, err)
+		}
+	}
+	response, err := a.request(context.Background(), b.identity.ID, "GET", "/peer/identity", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, err := json.Marshal(map[string]string{"id": b.identity.ID, "fingerprint": b.identity.Fingerprint, "origin": b.identity.Origin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan int, 1)
+	go func() {
+		finished <- browseRequest(a, "POST", "/api/peers/remove", string(body), "X-Test", "").Code
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for a.hasPeer(b.identity.ID) {
+		if time.Now().After(deadline) {
+			t.Fatal("removal did not block new requests")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case status := <-finished:
+		t.Fatal("removal finished before the response closed", status)
+	default:
+	}
+	response.Body.Close()
+	select {
+	case status := <-finished:
+		if status != 200 || a.hasPeer(b.identity.ID) {
+			t.Fatal("registration not removed by the original request", status)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("removal still pending after response closed")
 	}
 }
 

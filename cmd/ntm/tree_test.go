@@ -9,6 +9,37 @@ import (
 	"testing"
 )
 
+func TestTreeManifestAllowsLargeAggregateButNotLargeFile(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	m := treeManifest{Directories: []treeDirectory{{Path: ".", Version: digest}}, Files: []treeFile{
+		{Path: "a", Version: digest, Size: 64 << 30},
+		{Path: "b", Version: digest, Size: 1},
+	}, Size: 64<<30 + 1}
+	if err := validateTreeManifest(m); err != nil {
+		t.Fatal(err)
+	}
+	m.Files[0].Size = maxFileSize + 1
+	m.Size = maxFileSize + 1
+	if err := validateTreeManifest(m); err == nil {
+		t.Fatal("oversized individual file accepted")
+	}
+	m.Size = maxTreeBytes + 1
+	if err := validateTreeManifest(m); !errors.Is(err, errTreeBytes) {
+		t.Fatalf("oversized folder accepted: %v", err)
+	}
+}
+
+func TestTreeManifestRejectsAggregateBeyondSafeInteger(t *testing.T) {
+	digest := strings.Repeat("a", 64)
+	m := treeManifest{Directories: []treeDirectory{{Path: ".", Version: digest}}, Files: []treeFile{
+		{Path: "a", Version: digest, Size: maxFileSize},
+		{Path: "b", Version: digest, Size: 1},
+	}, Size: maxTreeBytes}
+	if err := validateTreeManifest(m); !errors.Is(err, errTreeBytes) {
+		t.Fatalf("unsafe aggregate accepted: %v", err)
+	}
+}
+
 func treeFixture(t *testing.T) (*node, job) {
 	t.Helper()
 	n, _ := connectionNode(t, "tree-node")

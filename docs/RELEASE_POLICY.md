@@ -14,4 +14,7 @@ Before a versioned developer preview:
 
 Until these pass, keep the release **Unreleased**. A future `0.1.0-alpha` must be labeled a developer preview with explicit Synology ACL restrictions. A stable release requires broader real-world installation/recovery evidence and a reviewed support/update story.
 
+The latest CI evidence for the current development head is recorded in
+[`docs/evidence/github-ci-8904e0e-20270101.md`](evidence/github-ci-8904e0e-20270101.md).
+
 Maintain one issue per substantial task, reference issues from PRs, and close a task only after its stated acceptance checks pass. Do not create fictitious community contributions, ratings or usage claims. Preserve a clear changelog and invite specific, testable contributions.

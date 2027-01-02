@@ -8,6 +8,21 @@ import (
 	"testing"
 )
 
+func TestReservedShareNamesCannotBeMappedRegardlessOfCase(t *testing.T) {
+	scanner := &discoveryScanner{}
+	for _, name := range []string{"home", "HOME", "Homes", "@system", "#recycle"} {
+		if validDSMSharePath("/volume1/" + name) {
+			t.Fatalf("reserved share %q accepted", name)
+		}
+		if got := scanner.mapShare(shareFixture(name, "/volume1/"+name)); got.State != "excluded" {
+			t.Fatalf("reserved share %q discovery state = %q", name, got.State)
+		}
+	}
+	if !validDSMSharePath("/volume1/photos") {
+		t.Fatal("ordinary share rejected")
+	}
+}
+
 func TestScopedDSMDiscoveryMapsOnlyExactMountedShare(t *testing.T) {
 	f := &dsmFixture{shares: []dsmShare{shareFixture("new-photos", "/volume1/new-photos"), shareFixture("existing", "/volume1/existing"), shareFixture("homes", "/volume1/homes")}}
 	c, n := discoveryFixture(t, f)

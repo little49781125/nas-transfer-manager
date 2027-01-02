@@ -68,7 +68,7 @@ func (n *node) privateObjects() (map[string]bool, error) {
 
 func (n *node) validateApprovedRecord(record approvedShare) error {
 	if n.discovery == nil || record.Origin != n.discovery.cfg.Origin || !ident.MatchString(record.ID) || !validName(record.Name) || record.Identity == "" || record.State != "" || len(record.Identity) > 256 ||
-		strings.HasPrefix(record.Name, "@") || strings.HasPrefix(record.Name, "#") || record.Name == "home" || record.Name == "homes" {
+		reservedDSMShare(record.Name) {
 		return errors.New("invalid or changed share approval")
 	}
 	id, mappedPath, matched := n.discovery.cfg.mappedShare(record.DSMPath)

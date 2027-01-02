@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
@@ -94,6 +95,23 @@ func (e *export) mkdirChild(_ *os.File, name string) error {
 	return e.root.Mkdir(name, 0700)
 }
 
+func (e *export) renameNoReplace(_ *os.File, _, _ string, oldPath, newPath string) error {
+	return e.moveNoReplace(nil, nil, "", "", oldPath, newPath)
+}
+
+func (e *export) moveNoReplace(_, _ *os.File, _, _ string, oldPath, newPath string) error {
+	// MoveFile refuses an existing destination. The native Windows runner is
+	// intended for private local fixtures; Linux uses directory-relative renameat2.
+	from, err := windows.UTF16PtrFromString(filepath.Join(e.cfg.Path, filepath.FromSlash(oldPath)))
+	if err != nil {
+		return err
+	}
+	to, err := windows.UTF16PtrFromString(filepath.Join(e.cfg.Path, filepath.FromSlash(newPath)))
+	if err != nil {
+		return err
+	}
+	return windows.MoveFile(from, to)
+}
 func (e *export) openStageFile(_ *os.File, id string, create bool) (*os.File, error) {
 	name := stageName(id)
 	if info, err := e.root.Lstat(name); err == nil && !info.Mode().IsRegular() || err != nil && !os.IsNotExist(err) {

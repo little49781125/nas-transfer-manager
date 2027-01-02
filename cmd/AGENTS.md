@@ -15,6 +15,9 @@ criteria. Keep reports factual about what was run.
   validation precede no-replace publication. Do not auto-delete sources.
 - Keep private state/staging checks. General Synology ACL-preserving writes are
   experimental; never silently select that policy or convert a user's ACL.
+- Trash deletion is recoverable by default. Permanent deletion is an explicit,
+  authenticated, identity-checked action for one trash item at a time; it must
+  reject links/special files, bound recursive work, and never run automatically.
 - Existing config, credentials, certificates, peers and job JSON must survive.
   Preserve legacy completion rows without inventing a missing receiver digest.
 - A database/checkpoint/cleanup uncertainty stops writes; do not initialize an

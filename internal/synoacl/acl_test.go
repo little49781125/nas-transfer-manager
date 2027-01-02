@@ -21,7 +21,7 @@ func blob(t *testing.T) []byte {
 }
 func policy(t *testing.T) Policy {
 	t.Helper()
-	p, e := NewPolicy(61042, []uint32{61042, 65536}, []uint32{1026}, []uint32{101})
+	p, e := NewPolicy(61042, []uint32{61042, 65536}, []uint32{1026}, []uint32{101, 65536})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -155,7 +155,7 @@ func TestUntrustedGrantsAndApplicableDenialsAreRejected(t *testing.T) {
 
 func TestTrustCannotBeInferredFromTheACLOrMutatedInput(t *testing.T) {
 	a, _ := Parse(blob(t))
-	users, groups := []uint32{1026}, []uint32{101}
+	users, groups := []uint32{1026}, []uint32{101, 65536}
 	p, err := NewPolicy(61042, []uint32{61042, 65536}, users, groups)
 	if err != nil {
 		t.Fatal(err)
@@ -164,6 +164,10 @@ func TestTrustCannotBeInferredFromTheACLOrMutatedInput(t *testing.T) {
 	groups[0] = 100
 	if p.Check(a, 61042, true) != nil {
 		t.Fatal("policy aliased caller lists")
+	}
+	p, _ = NewPolicy(61042, []uint32{61042, 65536}, []uint32{1026}, []uint32{101})
+	if !errors.Is(p.Check(a, 61042, true), ErrUnsafe) {
+		t.Fatal("service group was implicitly trusted")
 	}
 	p, _ = NewPolicy(61042, []uint32{61042}, []uint32{1026}, []uint32{101, 65536})
 	if !errors.Is(p.Check(a, 61042, true), ErrUnsafe) {

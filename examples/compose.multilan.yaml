@@ -1,0 +1,8 @@
+# Optional override for two internal LAN addresses on the same NAS.
+# Use together with compose.yaml only after both addresses and the certificate
+# SAN have been checked. The base file remains single-address by default.
+services:
+  app:
+    ports:
+      - '${NTM_PRIMARY_BIND_ADDRESS:?Set NTM_PRIMARY_BIND_ADDRESS}:${NTM_PORT:-8543}:8443'
+      - '${NTM_SECONDARY_BIND_ADDRESS:?Set NTM_SECONDARY_BIND_ADDRESS}:${NTM_PORT:-8543}:8443'

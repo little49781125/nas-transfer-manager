@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -51,6 +52,7 @@ type export struct {
 	dir     *os.File
 	blocked map[string]bool
 	revoked atomic.Bool
+	mutationMu sync.Mutex
 }
 
 func (e *export) allowedFile(file *os.File) bool {
@@ -353,3 +355,4 @@ func (e *export) cleanupCompleted(item job) error {
 	defer dir.Close()
 	return e.removeStageAlias(item.Spec.ID, item.Spec.destination())
 }
+

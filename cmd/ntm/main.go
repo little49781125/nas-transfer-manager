@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -34,10 +36,38 @@ func main() {
 	initID := flag.String("node-id", "", "new node identifier for -init")
 	initListen := flag.String("listen", "", "IP:port for -init")
 	initOrigin := flag.String("origin", "", "public HTTPS origin for -init")
+	initTransferBuffer := flag.Int64("transfer-buffer-mib", defaultTransferBufferMiB, "bounded RAM budget for transfer range reads (16-4096 MiB)")
+	var initAlternateOrigins []string
+	initAlternateList := flag.String("origin-alternates", "", "comma-separated additional HTTPS origins for -init, up to 3 times")
 	var initExports exportFlags
+	var mountedShares []discoveryVolume
 	flag.Func("share-readonly", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, false) })
 	flag.Func("share-writable", "ID=/absolute/path, repeatable for -init", func(value string) error { return initExports.add(value, true) })
+	flag.Func("origin-alternate", "additional HTTPS IP or DNS origin for -init, repeatable up to 3 times", func(value string) error {
+		initAlternateOrigins = append(initAlternateOrigins, value)
+		return nil
+	})
+	flag.Func("extra-readonly-share", "ID|container-path|DSM-share-path; repeatable when serving", func(value string) error {
+		mapping, err := parseAdditionalReadOnlyShare(value)
+		if err != nil || len(mountedShares) >= 64 {
+			return errors.New("expected ID|container-path|DSM-share-path, at most 64 times")
+		}
+		mountedShares = append(mountedShares, mapping)
+		return nil
+	})
 	flag.Parse()
+	if strings.TrimSpace(*initAlternateList) != "" {
+		for _, value := range strings.Split(*initAlternateList, ",") {
+			value = strings.TrimSpace(value)
+			if value == "" {
+				log.Fatal("origin-alternates contains an empty address")
+			}
+			initAlternateOrigins = append(initAlternateOrigins, value)
+		}
+	}
+	if len(mountedShares) != 0 && (*hash || *initDir != "" || *managedDir != "" || *backupDir != "" || *verifyArchive != "" || *discoveryManaged != "") {
+		log.Fatal("extra read-only shares are only available when serving an existing configuration")
+	}
 	trialSpecified := false
 	flag.Visit(func(item *flag.Flag) {
 		if item.Name == "enable-trial-copy" {
@@ -98,7 +128,7 @@ func main() {
 		}
 	})
 	if verifyRequested {
-		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+		if *verifyArchive == "" || *verifyDigest == "" || *backupDir != "" || *backupOutput != "" || *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("verification requires only -verify-backup, -backup-sha256 and optional -backup-max-bytes")
 		}
 		result, err := verifyBackup(*verifyArchive, *verifyDigest, *backupLimit)
@@ -111,7 +141,7 @@ func main() {
 		return
 	}
 	if backupRequested {
-		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+		if *backupDir == "" || (*backupOutput != "") == *backupStdout || *hash || configSpecified || *initDir != "" || *managedDir != "" || *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 			log.Fatal("backup requires -backup-managed and exactly one of -backup-output or -backup-stdout, with optional -backup-max-bytes")
 		}
 		var result backupResult
@@ -136,7 +166,7 @@ func main() {
 		return
 	}
 	if *initDir != "" || *managedDir != "" {
-		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && len(initExports) != 0 {
+		if *hash || configSpecified || flag.NArg() != 0 || *initDir != "" && *managedDir != "" || *managedDir != "" && (len(initExports) != 0 || len(initAlternateOrigins) != 0 || *initAlternateList != "") {
 			log.Fatal("initialization modes cannot be mixed with each other, -config, -hash-password or positional arguments; managed mode chooses its own shares")
 		}
 		info, err := os.Stdin.Stat()
@@ -150,9 +180,9 @@ func main() {
 		password := bytes.TrimSuffix(bytes.TrimSuffix(input, []byte("\n")), []byte("\r"))
 		var result initializationResult
 		if *managedDir != "" {
-			result, err = initializeManaged(*managedDir, *initID, *initListen, *initOrigin, password)
+			result, err = initializeManagedWithBuffer(*managedDir, *initID, *initListen, *initOrigin, *initTransferBuffer, password)
 		} else {
-			result, err = initializeNode(initialization{*initDir, *initID, *initListen, *initOrigin, initExports}, password)
+			result, err = initializeNode(initialization{Directory: *initDir, NodeID: *initID, Listen: *initListen, Origin: *initOrigin, AlternateOrigins: initAlternateOrigins, Exports: initExports, TransferBufferMiB: *initTransferBuffer}, password)
 		}
 		clear(input)
 		if err != nil {
@@ -163,7 +193,7 @@ func main() {
 		}
 		return
 	}
-	if *initID != "" || *initListen != "" || *initOrigin != "" || len(initExports) != 0 || flag.NArg() != 0 {
+	if *initID != "" || *initListen != "" || *initOrigin != "" || *initAlternateList != "" || len(initAlternateOrigins) != 0 || len(initExports) != 0 || flag.NArg() != 0 {
 		log.Fatal("initialization options require -init or -init-managed")
 	}
 	if *hash {
@@ -172,7 +202,7 @@ func main() {
 		}
 		return
 	}
-	if err := serveOptions(*settings, *trialCopy); err != nil {
+	if err := serveOptionsWithShares(*settings, *trialCopy, mountedShares); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -197,9 +227,13 @@ func serve(settings string) error {
 }
 
 func serveOptions(settings string, trialCopy bool) error {
+	return serveOptionsWithShares(settings, trialCopy, nil)
+}
+
+func serveOptionsWithShares(settings string, trialCopy bool, shares []discoveryVolume) error {
 	stop, release := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer release()
-	return serveWithContextOptions(stop, settings, trialCopy)
+	return serveWithContextShares(stop, settings, trialCopy, shares)
 }
 
 func serveWithContext(stop context.Context, settings string) error {
@@ -207,12 +241,22 @@ func serveWithContext(stop context.Context, settings string) error {
 }
 
 func serveWithContextOptions(stop context.Context, settings string, trialCopy bool) error {
+	return serveWithContextShares(stop, settings, trialCopy, nil)
+}
+
+func serveWithContextShares(stop context.Context, settings string, trialCopy bool, shares []discoveryVolume) error {
 	cfg, err := loadConfig(settings)
 	if err != nil {
 		return err
 	}
 	if trialCopy {
 		cfg, err = withTrialCopy(cfg, trialCopyPath)
+		if err != nil {
+			return err
+		}
+	}
+	if len(shares) != 0 {
+		cfg, err = withAdditionalReadOnlyShares(cfg, shares, verifyReadOnlyMount)
 		if err != nil {
 			return err
 		}
@@ -233,7 +277,34 @@ func serveWithContextOptions(stop context.Context, settings string, trialCopy bo
 		shutdownDone <- n.shutdownHTTP(server, 5*time.Second)
 	}()
 	log.Printf("NAS Transfer Manager %s at %s", cfg.NodeID, cfg.Origin)
-	err = server.ListenAndServeTLS("", "")
+	if len(n.lanSources) == 0 {
+		err = server.ListenAndServeTLS("", "")
+	} else {
+		_, addresses, bindErr := lanSourcesFromEnv(cfg)
+		var listeners []net.Listener
+		if bindErr == nil {
+			for _, address := range addresses {
+				listener, e := net.Listen("tcp4", address)
+				if e != nil {
+					bindErr = e
+					break
+				}
+				listeners = append(listeners, listener)
+			}
+		}
+		if bindErr != nil {
+			for _, listener := range listeners {
+				listener.Close()
+			}
+			err = bindErr
+		} else {
+			results := make(chan error, len(listeners))
+			for _, listener := range listeners {
+				go func(l net.Listener) { results <- server.ServeTLS(l, "", "") }(listener)
+			}
+			err = <-results
+		}
+	}
 	release()
 	shutdownErr := <-shutdownDone
 	if !errors.Is(err, http.ErrServerClosed) {

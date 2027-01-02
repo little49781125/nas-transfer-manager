@@ -24,6 +24,13 @@ SRI: `sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQ
 
 Go의 외부 의존성은 `go.mod`·`go.sum`에 고정한다. 이 문서는 위에서 직접 포함한 파일의 출처를 기록한다.
 
+## github.com/minio/sha256-simd v1.0.1
+
+큰 파일의 SHA-256 계산에서 일부 x86 CPU의 SHA 명령을 활용한다. 지원하지 않는 CPU에서는 표준 Go 구현으로 전환한다. 알고리즘과 저장된 해시 형식은 그대로이며 표준 구현과 비교하는 회귀 시험을 포함한다.
+
+- 원본 및 라이선스 https://github.com/minio/sha256-simd
+- Apache-2.0. Docker 빌드 시 연결된 모듈의 라이선스 고지를 수집한다.
+
 ## golang.org/x/text v0.44.0
 
 2026-12-03 서버의 파일 이름 검색에 `unicode/norm`의 NFC 정규화를 사용한다. 한글 조합형/완성형 표기가 달라도 검색할 수 있도록 비교 문자열만 정규화하며 실제 경로·파일명은 바꾸지 않는다. 공식 모듈 프록시의 버전·Go 1.26 요구사항과 [공식 API 문서](https://pkg.go.dev/golang.org/x/text@v0.44.0/unicode/norm)를 확인했다. 버전과 Go 모듈 체크섬을 고정했으며 BSD-3-Clause 원문·고지는 Docker 묶음의 라이선스 수집기가 실제 링크된 모듈에서 포함한다. 별도 소스 서명 검증을 수행한 것으로 주장하지 않는다.

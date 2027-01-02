@@ -48,7 +48,7 @@ def run(image):
         for row in rows:
             assert row['Id'] in ids and row['Image']==image_id and row['Config']['Labels']['com.docker.compose.project']==project
             assert row['Config']['User']=='61042:61042' and row['HostConfig']['ReadonlyRootfs'] and row['HostConfig']['CapDrop']==['ALL']
-            assert row['HostConfig']['SecurityOpt']==['no-new-privileges:true'] and row['HostConfig']['Memory']==256<<20
+            assert row['HostConfig']['SecurityOpt']==['no-new-privileges:true'] and row['HostConfig']['Memory']==1<<30
             assert len(row['Mounts'])==1 and row['Mounts'][0]['Name']==volume and row['Mounts'][0]['Destination']=='/data'
         return rows
     # Random new name plus a complete list, not a failed inspect-as-absence.
