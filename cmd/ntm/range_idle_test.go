@@ -17,6 +17,14 @@ func (pacedRangeReader) Read(p []byte) (int, error) {
 }
 
 func TestRangeIdleDeadline(t *testing.T) {
+	if got := connectionError(context.Background(), context.Canceled); got != errPeerUnavailable {
+		t.Fatal("idle request cannot reconnect", got)
+	}
+	canceled, stop := context.WithCancel(context.Background())
+	stop()
+	if got := connectionError(canceled, context.Canceled); got != context.Canceled {
+		t.Fatal("user cancellation became a reconnect", got)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()

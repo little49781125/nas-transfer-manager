@@ -14,7 +14,7 @@ import (
 )
 
 func TestVerifiedWaveNegotiation(t *testing.T) {
-	for _, mode := range []string{"current", "legacy", "corrupt", "missing", "interrupted"} {
+	for _, mode := range []string{"current", "legacy", "corrupt", "missing", "interrupted", "interrupted-end"} {
 		t.Run(mode, func(t *testing.T) {
 			a, _ := connectionNode(t, "wave-a")
 			b, healthy := connectionNode(t, "wave-b")
@@ -67,6 +67,18 @@ func TestVerifiedWaveNegotiation(t *testing.T) {
 					_, _ = w.Write(bytes.Repeat([]byte{0xff}, int(chunkSize)+1))
 					return
 				}
+				if mode == "interrupted-end" {
+					interrupted.Add(1)
+					_, _ = w.Write(part)
+					w.(http.Flusher).Flush()
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+					return
+				}
 				_, _ = w.Write(part)
 				w.Header().Set("X-Range-Valid", "1")
 				if mode == "corrupt" {
@@ -78,14 +90,14 @@ func TestVerifiedWaveNegotiation(t *testing.T) {
 			defer server.Close()
 			a.peerMu.Lock()
 			a.peerOrigins[b.cfg.NodeID] = []string{server.URL}
-			if mode == "interrupted" {
+			if mode == "interrupted" || mode == "interrupted-end" {
 				a.peerOrigins[b.cfg.NodeID] = []string{server.URL, healthy.URL}
 			}
 			a.peerMu.Unlock()
 			var buf waveBuffer
 			chunks, err := a.jobs.fetchWave(context.Background(), ref, meta, a.sourceIdentity(ref.Node), 0, 4, 2, &buf)
 			records := buf.records
-			if mode == "interrupted" && interrupted.Load() != 1 {
+			if (mode == "interrupted" || mode == "interrupted-end") && interrupted.Load() != 1 {
 				t.Fatal("interrupted path did not run exactly once")
 			}
 			if mode == "corrupt" || mode == "missing" {

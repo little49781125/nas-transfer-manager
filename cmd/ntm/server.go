@@ -86,7 +86,7 @@ func connectionError(ctx context.Context, err error) error {
 	var timeout net.Error
 	if errors.As(err, &operation) || errors.As(err, &timeout) && timeout.Timeout() ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, context.DeadlineExceeded) {
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return errPeerUnavailable
 	}
 	return err

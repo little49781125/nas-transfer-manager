@@ -425,8 +425,19 @@ func (n *node) readRange(ctx context.Context, ref sourceRef, meta fileMeta, offs
 			// Reading through EOF populates HTTP trailers. Reject truncated,
 			// overlong, or source-changed responses before using any bytes.
 			var extra [1]byte
-			n, endErr := r.Body.Read(extra[:])
-			if n != 0 || !errors.Is(endErr, io.EOF) || r.Trailer.Get("X-Range-Valid") != "1" {
+			extraBytes, endErr := r.Body.Read(extra[:])
+			if extraBytes == 0 && endErr != nil && !errors.Is(endErr, io.EOF) {
+				r.Body.Close()
+				cause := connectionError(ctx, endErr)
+				if attempt == 0 && !primaryRead(ctx) && n.hasMultipleOrigins(ref.Node) && errors.Is(cause, errPeerUnavailable) {
+					if r.Request != nil && r.Request.URL != nil {
+						n.markOriginFailure(ref.Node, r.Request.URL.Scheme+"://"+r.Request.URL.Host)
+					}
+					continue
+				}
+				return nil, cause
+			}
+			if extraBytes != 0 || !errors.Is(endErr, io.EOF) || r.Trailer.Get("X-Range-Valid") != "1" {
 				r.Body.Close()
 				return nil, errSourceChanged
 			}
