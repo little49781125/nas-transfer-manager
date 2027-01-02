@@ -17,7 +17,7 @@ The browser is not a NAS-to-NAS payload relay. PC uploads/downloads are separate
 
 ## Multiple LAN paths
 
-A node advertises one HTTPS origin by default and can add up to three more. All addresses use one pinned peer identity. Large remote files use a separate request for each path, with disjoint byte ranges. Failed paths enter a temporary cooldown. A fallback read must pass the same identity, version and checksum checks. DSM routing and firewall rules stay under the operator's control.
+A node advertises one HTTPS origin by default and can add up to three more. All addresses use one pinned peer identity. Large remote files use a separate request for each path, with disjoint byte ranges. Failed paths enter a temporary cooldown. A fallback read must pass the same identity, version and checksum checks. A range has a separate 20-second idle timer while waiting for response headers or body bytes, alongside its longer overall deadline. Receiving bytes renews the idle timer. A stopped stream can therefore enter reconnect handling without waiting for the complete large-range deadline. DSM routing and firewall rules stay under the operator's control.
 
 The optional `NTM_LAN_SOURCE_MAP` maps a peer's private IPv4 addresses to distinct private addresses present in the local network namespace. The app listens only on the corresponding advertised addresses when this option is enabled. An absent source address stops startup. An unmapped peer is rejected. Keep the default bridge deployment unless the network design has been reviewed. Host networking reduces isolation and can change firewall behavior.
 

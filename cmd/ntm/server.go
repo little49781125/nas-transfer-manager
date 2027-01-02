@@ -101,6 +101,27 @@ func (body peerBody) Close() error {
 	defer body.cancel()
 	return body.ReadCloser.Close()
 }
+
+// The overall range deadline permits a large active stream. The idle timer
+// separately detects a lost path, including a request waiting for headers.
+type rangeIdleBody struct {
+	io.ReadCloser
+	timer *time.Timer
+	idle  time.Duration
+}
+
+func (b *rangeIdleBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if n > 0 {
+		b.timer.Reset(b.idle)
+	}
+	return n, err
+}
+
+func (b *rangeIdleBody) Close() error {
+	b.timer.Stop()
+	return b.ReadCloser.Close()
+}
 func certificateDigest(raw []byte) string {
 	digest := sha256.Sum256(raw)
 	return hex.EncodeToString(digest[:])
@@ -350,8 +371,16 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	}
 	req.Header.Set("X-NTM-Node", n.cfg.NodeID)
 	req.Header.Set("X-NTM-Target", peer)
+	var idleTimer *time.Timer
+	const rangeIdleTimeout = 20 * time.Second
+	if strings.HasPrefix(path, "/peer/source/range?") {
+		idleTimer = time.AfterFunc(rangeIdleTimeout, cancel)
+	}
 	response, err := client.Do(req)
 	if err != nil {
+		if idleTimer != nil {
+			idleTimer.Stop()
+		}
 		cause := connectionError(ctx, err)
 		if errors.Is(cause, errPeerUnavailable) {
 			n.markOriginFailure(peer, origin)
@@ -361,6 +390,9 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	}
 	n.clearOriginFailure(peer, origin)
 	response.Body = peerBody{response.Body, func() { cancel(); release() }}
+	if idleTimer != nil {
+		response.Body = &rangeIdleBody{response.Body, idleTimer, rangeIdleTimeout}
+	}
 	attached = true
 	return response, nil
 }
