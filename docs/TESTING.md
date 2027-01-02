@@ -70,3 +70,11 @@ python tests/large_transfer_smoke.py --ntm ./ntm --demo ./ntm-demo --timeout 300
 The test kills the receiver after the committed progress crosses 4 GiB, restarts it with the same state, and resumes the original job. It checks the recent progress stored in SQLite, the durable chunk log, independent SHA-256 hashes, modification time and destination protection. This exercises abrupt process termination on the test PC. It does not simulate power loss or connect to a NAS.
 
 For the folder limit, run `python tests/tree_smoke.py --ntm ./ntm --demo ./ntm-demo --full-tree` with Python 3.11 or later. The synthetic folder contains 507 files and five directories including its root. The test first checks that one additional entry is rejected without creating a destination. It then copies the 512 entries with a pause and restart, and checks file hashes, modification times, empty directories and existing-target protection.
+
+## Large-file transfer checks
+
+Run `go test ./cmd/ntm -run 'TestVerifiedWaveNegotiation|TestStreamingCopyPendingManifestAndResume|TestBatchedCheckpointDurability'` to cover a bad or missing checksum trailer, a legacy response, interrupted manifest calculation, changed sources and corrupted staged data.
+
+For a disposable 256 MiB + 17 byte loopback copy, set `NTM_MEASURE_COPY=1` and run `go test -count=3 -v ./cmd/ntm -run '^TestLargeCopyThroughput$'`. Also set `NTM_MEASURE_DUAL=1` to exercise two local TLS listeners and repeated buffer swaps with a 32 MiB budget. The host and RAM budget affect results. The printed allocation figure is cumulative across the test process. It does not measure peak RAM or physical NIC throughput.
+
+Report rates in decimal MB/s (1,000,000 bytes per second). For physical hosts, measure from job submission through verified completion. Record payload transfer time separately and compare interface byte counters on both nodes. Keep simultaneous unrelated traffic and disk maintenance in the run notes.

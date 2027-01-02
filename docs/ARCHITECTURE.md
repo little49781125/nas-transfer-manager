@@ -17,11 +17,19 @@ The browser is not a NAS-to-NAS payload relay. PC uploads/downloads are separate
 
 ## Multiple LAN paths
 
-An installation may advertise up to three additional HTTPS origins (four total). The node certificate includes every advertised address, and requests continue to use the same pinned mutual-TLS identity. Peer requests select the registered origins round-robin, and a remote file is fetched in a bounded batch of independent chunks. This is application-level striping similar in purpose to SMB Multichannel; it does not bond interfaces, change DSM routing, or guarantee increased throughput. Four-origin request distribution has been tested on local HTTPS servers; physical NAS throughput and failover remain unverified. A single origin remains the default.
+A node advertises one HTTPS origin by default and can add up to three more. All addresses use one pinned peer identity. Large remote files use a separate request for each path, with disjoint byte ranges. Failed paths enter a temporary cooldown. A fallback read must pass the same identity, version and checksum checks. DSM routing and firewall rules stay under the operator's control.
+
+The optional `NTM_LAN_SOURCE_MAP` maps a peer's private IPv4 addresses to distinct private addresses present in the local network namespace. The app listens only on the corresponding advertised addresses when this option is enabled. An absent source address stops startup. An unmapped peer is rejected. Keep the default bridge deployment unless the network design has been reviewed. Host networking reduces isolation and can change firewall behavior.
+
+Two physical NICs per node were exercised with synthetic data. Both receive counters increased in the dual-path runs. Physical cable failure and configurations with more than two physical links remain unverified. Actual throughput depends on disk, CPU, link and verification time.
 
 ## Storage and integrity
 
-Copy jobs capture source metadata and a source SHA-256, request bounded chunks, verify each chunk and durably record checkpoints. Resume revalidates committed data. The receiver hashes the complete stage independently, rechecks source metadata and publishes without replacing an existing destination. File and directory synchronization precede durable completion. New file jobs retain both checksums in their existing JSON record format; older records without a receiver digest remain readable and are not filled in by assumption.
+For unrestricted remote files of at least 64 MiB, the receiver can start fetching ranges while the source calculates its full SHA-256. A pending snapshot pins the original version across interruption. The receiver rejects a changed snapshot. Older peers that return a full manifest or a whole-range digest still work. Before a downgrade, finish jobs with a `pending_source` field and verify the backup. Older strict JSON readers can reject those in-progress records.
+
+Two alternating memory buffers overlap reads and writes. Each path uses up to 64 MiB per round within the job's transfer budget. A negotiated response carries a SHA-256 digest of the ordered 1 MiB checkpoint hashes in its trailer. The receiver independently computes these hashes and checks the trailer before writing. Linux can reserve up to 128 MiB ahead on the private stage without changing its logical size. Only a synced stage followed by a synced checkpoint counts toward resume. Resume revalidates the stored bytes.
+
+The receiver reads back every synced stage byte in order, overlapping verification with later network ranges. Resume hashes the committed prefix again. Finalization checks the exact stage size and compares the full receiver SHA-256 to the full source digest, rechecks the source version and publishes without overwriting. Completion requires file and directory synchronization. Legacy records without a receiver digest remain readable.
 
 Writable exports require private stage/file ownership and permissions. Linux traversal uses held directory FDs, no-follow opens, mount identity and single-link checks. These protections complement authentication; path string validation alone is insufficient. Source deletion is not part of copying.
 

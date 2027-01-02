@@ -52,18 +52,18 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
             launch();paused=browser('pause')
             replay_request=paused.pop('replay_request',None)
             if request_recovery:assert replay_request and paused['lostReplyRecoveredWithoutDuplicate']
-            assert not target.exists() and paused['rate']==1<<20
+            assert not target.exists() and paused['rate']==1000000
             for process in processes:stop(process)
             processes.clear()
             with closing(sqlite3.connect(root/'demo-b'/'state'/'jobs.sqlite')) as db:
                 assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
                 saved=json.loads(db.execute('SELECT record FROM jobs WHERE id=?',(paused['id'],)).fetchone()[0])
-                assert saved['spec']['max_bytes_per_second']==1<<20 and saved['state']=='paused'
+                assert saved['spec']['max_bytes_per_second']==1000000 and saved['state']=='paused'
             launch();resumed=browser('resume')
             if request_recovery:assert resumed['sameRequestAfterRestartVerified']
             assert resumed['id']==paused['id'] and resumed['resumed_at']==paused['bytes']
             remaining=source.stat().st_size-paused['bytes']
-            assert resumed['elapsed_seconds']>=remaining/(1<<20)-.08
+            assert resumed['elapsed_seconds']>=remaining/1000000-.08
             assert hash_file(target)==source_hash==resumed['sha256'] and hash_file(source)==source_hash
             if receipt_proofs:assert resumed['received_sha256']==source_hash
             assert source.stat().st_mtime_ns==target.stat().st_mtime_ns
@@ -104,7 +104,7 @@ def run(binary,demo,browser_node,chrome,screenshot=None,all_jobs=False,transfer_
                 assert hash_file(target)==source_hash
                 proof_api.request('/api/logout',{})
             summary={'native_nodes':2,'browser_pause':paused,'browser_resume':resumed,'file_bytes':source.stat().st_size,
-                     'independent_sha256':source_hash,'remaining_bytes':remaining,'resume_minimum_seconds':remaining/(1<<20),
+                     'independent_sha256':source_hash,'remaining_bytes':remaining,'resume_minimum_seconds':remaining/1000000,
                      'folder_reverse_bytes':4<<20,'folder_reverse_seconds':folder_seconds,'folder_rates':folder_rates,'folder_hashes':folder_hashes,
                      'sqlite_integrity':'ok','both_nodes_restarted':True,'modification_time_preserved':True,
                      'existing_targets_preserved':True,'nas_connection':False}

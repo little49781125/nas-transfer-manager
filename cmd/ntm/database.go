@@ -168,6 +168,12 @@ func (s *jobStore) decodeSaved(id string, raw []byte) (job, error) {
 			!hexDigest(item.Meta.Version) || !hexDigest(item.Meta.SHA256)) {
 		return job{}, errors.New("invalid saved job")
 	}
+	if p := item.PendingSource; p != nil && (item.Spec.Upload || item.Spec.Directory ||
+		item.Meta.Version != "" || item.State == "complete" || item.ReceivedSHA256 != "" ||
+		p.Size < 0 || p.Size > maxFileSize || !hexDigest(p.Version) || p.SHA256 != "" ||
+		p.Modified.IsZero() || item.Done < 0 || item.Done > p.Size) {
+		return job{}, errors.New("invalid pending source snapshot")
+	}
 	if item.Spec.Directory && (item.Tree != nil && !validTreeSummary(item.Tree) || item.State == "complete" && (item.Tree == nil || item.Tree.ManifestSHA256 == "" || item.Tree.Verified != item.Tree.Files)) || !item.Spec.Directory && item.Tree != nil {
 		return job{}, errors.New("invalid saved folder summary")
 	}

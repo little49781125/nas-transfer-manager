@@ -50,6 +50,7 @@ type node struct {
 	peerMu          sync.RWMutex
 	peerInfo        map[string]peerConfig
 	peerTLS         *tls.Config
+	lanSources      map[string]net.IP
 	trustPool       *x509.CertPool
 	identity        nodeIdentity
 	peerInFlight    map[string]int
@@ -141,7 +142,11 @@ func openNode(cfg config) (*node, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, errors.New("invalid peer CA certificates")
 	}
-	n := &node{cfg: cfg, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64), originBackoff: make(map[string]map[string]time.Time),
+	lanSources, _, err := lanSourcesFromEnv(cfg)
+	if err != nil {
+		return nil, err
+	}
+	n := &node{cfg: cfg, lanSources: lanSources, exports: make(map[string]*export), origins: make(map[string]string), peerOrigins: make(map[string][]string), peerNextOrigin: make(map[string]uint64), originBackoff: make(map[string]map[string]time.Time),
 		peers: make(map[string]*http.Client), peerIDs: make(map[string]string), auth: auth,
 		peerInfo: make(map[string]peerConfig), trustPool: pool, baseTrustPool: pool,
 		peerInFlight: make(map[string]int), peerCerts: make(map[string]*x509.Certificate), peerDraining: make(map[string]bool),
@@ -232,6 +237,8 @@ func (n *node) requestHeaders(ctx context.Context, peer, method, path string, bo
 	return n.requestPinned(ctx, peer, method, path, body, headers, "")
 }
 
+type rangeLaneKey struct{}
+
 func (n *node) requestPinned(ctx context.Context, peer, method, path string, body any, headers http.Header, expectedIdentity string) (*http.Response, error) {
 	n.peerMu.Lock()
 	client := n.peers[peer]
@@ -244,9 +251,14 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 		client = nil
 	}
 	origin := n.origins[peer]
-	if candidates := n.peerOrigins[peer]; len(candidates) > 0 {
+	if candidates := n.peerOrigins[peer]; len(candidates) > 0 && !primaryRead(ctx) {
 		start := n.peerNextOrigin[peer] % uint64(len(candidates))
 		n.peerNextOrigin[peer]++
+		if lane, ok := ctx.Value(rangeLaneKey{}).(int); ok && lane >= 0 && strings.HasPrefix(path, "/peer/source/range?") {
+			start = uint64(lane) % uint64(len(candidates))
+		}
+		// Probe the next address if every path is cooling down.
+		origin = candidates[start]
 		now := time.Now()
 		for step := range len(candidates) {
 			candidate := candidates[(int(start)+step)%len(candidates)]
@@ -255,11 +267,6 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 			}
 			origin = candidate
 			break
-		}
-		// If every path is cooling down, probe the next path anyway instead of
-		// turning a temporary outage into a permanent connection failure.
-		if origin == "" {
-			origin = candidates[start]
 		}
 	}
 	if client != nil {
@@ -303,7 +310,9 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	} else if strings.HasPrefix(path, "/peer/source/chunk?") {
 		timeout = 20 * time.Second
 	} else if strings.HasPrefix(path, "/peer/source/range?") {
-		timeout = 20 * time.Second
+		// Large sequential ranges can legitimately take longer than 20 seconds
+		// on a single LAN. Cancellation and the client deadline still apply.
+		timeout = 15 * time.Minute
 	}
 	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	var payload io.Reader
@@ -343,9 +352,12 @@ func (n *node) requestPinned(ctx context.Context, peer, method, path string, bod
 	req.Header.Set("X-NTM-Target", peer)
 	response, err := client.Do(req)
 	if err != nil {
-		n.markOriginFailure(peer, origin)
+		cause := connectionError(ctx, err)
+		if errors.Is(cause, errPeerUnavailable) {
+			n.markOriginFailure(peer, origin)
+		}
 		cancel()
-		return nil, connectionError(ctx, err)
+		return nil, cause
 	}
 	n.clearOriginFailure(peer, origin)
 	response.Body = peerBody{response.Body, func() { cancel(); release() }}

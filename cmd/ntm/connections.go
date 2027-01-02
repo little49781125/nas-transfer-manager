@@ -104,6 +104,7 @@ func (n *node) installPeerLocked(peer peerConfig, pool *x509.CertPool) {
 	// only two idle slots, the fourth request on each advertised origin would
 	// repeatedly pay a TLS handshake after every range batch.
 	n.peers[peer.ID] = &http.Client{Transport: &http.Transport{TLSClientConfig: clientTLS,
+		DialContext:         lanDialContext(n.lanSources),
 		TLSHandshakeTimeout: 5 * time.Second, MaxIdleConnsPerHost: 8, MaxConnsPerHost: 8, IdleConnTimeout: 30 * time.Second},
 		Timeout: 15 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	n.origins[peer.ID], n.peerIDs[peer.Fingerprint], n.peerInfo[peer.ID] = peer.Origin, peer.ID, peer

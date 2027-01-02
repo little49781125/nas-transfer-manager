@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,7 @@ type job struct {
 	State            string       `json:"state"`
 	Reason           string       `json:"reason,omitempty"`
 	Meta             fileMeta     `json:"source_meta"`
+	PendingSource    *fileMeta    `json:"pending_source,omitempty"`
 	Done             int64        `json:"bytes"`
 	Rate             float64      `json:"bytes_per_second"`
 	ResumedAt        int64        `json:"resumed_at"`
@@ -237,6 +239,13 @@ func (s *jobStore) save(item job) error {
 }
 
 func (s *jobStore) submit(spec jobSpec) (job, error) {
+	return s.submitCopy(spec, false)
+}
+
+// A primary-only comparison is one immediate run on the receiving node.
+// It never changes a registration or the on-disk job format. A manual resume
+// starts a new run using the normal automatic path policy.
+func (s *jobStore) submitCopy(spec jobSpec, primaryOnly bool) (job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.persistFailed.Load() {
@@ -252,6 +261,9 @@ func (s *jobStore) submit(spec jobSpec) (job, error) {
 		return found, nil
 	}
 	// Capture and check the requested source before any staging/state writes.
+	if primaryOnly && (s.active != "" || spec.Source.Node == s.node.cfg.NodeID || spec.Directory) {
+		return job{}, errors.New("single-path copy requires an idle receiver and a remote file")
+	}
 	sourceIdentity := s.node.uploadTargetIdentity(spec.Source.Node)
 	if sourceIdentity == "" || spec.ExpectedSourceIdentity != "" && spec.ExpectedSourceIdentity != sourceIdentity {
 		return job{}, errPeerIdentity
@@ -291,7 +303,7 @@ func (s *jobStore) submit(spec jobSpec) (job, error) {
 	}
 	s.items[spec.ID] = item
 	if s.active == "" {
-		if err := s.startLocked(spec.ID); err != nil {
+		if err := s.startRunLocked(spec.ID, primaryOnly); err != nil {
 			return job{}, err
 		}
 	}
@@ -299,6 +311,16 @@ func (s *jobStore) submit(spec jobSpec) (job, error) {
 }
 
 func (s *jobStore) startLocked(id string) error {
+	return s.startRunLocked(id, false)
+}
+
+type primaryReadKey struct{}
+
+func primaryRead(ctx context.Context) bool {
+	return ctx.Value(primaryReadKey{}) == true
+}
+
+func (s *jobStore) startRunLocked(id string, primaryOnly bool) error {
 	if s.persistFailed.Load() {
 		return errJobPersistence
 	}
@@ -322,6 +344,9 @@ func (s *jobStore) startLocked(id string) error {
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	if primaryOnly {
+		ctx = context.WithValue(ctx, primaryReadKey{}, true)
+	}
 	s.items[id], s.active, s.cancel = item, id, cancel
 	s.worker.Add(1)
 	go s.run(ctx, item)
@@ -503,6 +528,10 @@ const copyProgressSaveInterval = 2 * time.Second
 // path also uses a small bounded fan-out to keep the connection busy while
 // the peer reads and hashes other ranges.
 func (n *node) transferParallelism(peer string) int {
+	return n.readParallelism(peer, false)
+}
+
+func (n *node) readParallelism(peer string, primaryOnly bool) int {
 	if peer == n.cfg.NodeID {
 		return 1
 	}
@@ -511,6 +540,9 @@ func (n *node) transferParallelism(peer string) int {
 	n.peerMu.RUnlock()
 	if paths < 1 {
 		return 1
+	}
+	if primaryOnly {
+		paths = 1
 	}
 	// Keep enough budget for the smallest useful range batch before selecting
 	// the path fan-out. The actual range size is derived after this choice and
@@ -521,6 +553,22 @@ func (n *node) transferParallelism(peer string) int {
 		budgetRequests = 1
 	}
 	return min(paths*4, min(8, budgetRequests))
+}
+
+// Large sequential streams use one connection per advertised LAN path.
+// Extra connections on the same link compete for CPU and disk bandwidth.
+func (n *node) copyParallelism(peer string, primaryOnly bool, size int64) int {
+	limit := n.readParallelism(peer, primaryOnly)
+	if peer == n.cfg.NodeID || size < 64<<20 {
+		return limit
+	}
+	if primaryOnly {
+		return 1
+	}
+	n.peerMu.RLock()
+	paths := len(n.peerOrigins[peer])
+	n.peerMu.RUnlock()
+	return min(limit, max(1, paths))
 }
 
 func (n *node) hasMultipleOrigins(peer string) bool {
@@ -535,7 +583,10 @@ func (n *node) hasMultipleOrigins(peer string) bool {
 // at least one durable checkpoint and the sum of all in-flight ranges is at
 // most the configured transfer buffer (apart from ordinary allocator overhead).
 func (n *node) rangeBatchChunks(peer string, totalBytes int64) int {
-	parallel := n.transferParallelism(peer)
+	return n.rangeChunks(n.transferParallelism(peer), totalBytes)
+}
+
+func (n *node) rangeChunks(parallel int, totalBytes int64) int {
 	if parallel < 1 {
 		parallel = 1
 	}
@@ -547,7 +598,11 @@ func (n *node) rangeBatchChunks(peer string, totalBytes int64) int {
 	// Aim for roughly four rounds over the file. Small files therefore keep
 	// the old 4 MiB durable boundary, while multi-gigabyte files grow toward
 	// the 1 GiB wire-read ceiling instead of issuing thousands of tiny reads.
-	target := (fileChunks + int64(parallel*4) - 1) / int64(parallel*4)
+	target := (fileChunks + int64(parallel) - 1) / int64(parallel)
+	// Keep the short-file checkpoint cadence responsive to pause/shutdown.
+	if fileChunks <= 32 {
+		target = (fileChunks + int64(parallel*4) - 1) / int64(parallel*4)
+	}
 	target = max(4, target)
 	return int(min(int64(maxRangeChunks), min(target, int64(max(1, budgetChunks/parallel)))))
 }
@@ -559,8 +614,37 @@ type fetchedRange struct {
 }
 
 func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count, batch int) ([][]byte, error) {
-	if batch < 1 || batch > maxRangeChunks {
+	return s.fetchWave(ctx, ref, meta, sourceIdentity, offset, count, batch, nil)
+}
+
+// A job owns two alternating buffers. A slot can be reused only after its
+// previous disk write and checkpoint sync have returned. On cancellation the
+// buffers stay private to the old worker until the network request exits.
+type waveBuffer struct {
+	payload []byte
+	records []byte
+}
+
+func (b *waveBuffer) prepare(count int, remaining int64) {
+	size := min(int64(count)*chunkSize, remaining)
+	if int64(cap(b.payload)) < size {
+		b.payload = make([]byte, size)
+	}
+	b.payload = b.payload[:size]
+	if cap(b.records) < count*sha256.Size {
+		b.records = make([]byte, count*sha256.Size)
+	}
+	b.records = b.records[:count*sha256.Size]
+}
+
+// Each lane writes only its own checkpoint slots. The caller may use the
+// records after every lane has completed and validated its response.
+func (s *jobStore) fetchWave(ctx context.Context, ref sourceRef, meta fileMeta, sourceIdentity string, offset int64, count, batch int, buf *waveBuffer) ([][]byte, error) {
+	if batch < 1 || batch > maxRangeChunks || count < 1 || offset < 0 || offset >= meta.Size || int64(count-1)*chunkSize >= meta.Size-offset {
 		return nil, errors.New("invalid range batch size")
+	}
+	if buf != nil {
+		buf.prepare(count, meta.Size-offset)
 	}
 	rangeCount := (count + batch - 1) / batch
 	results := make(chan fetchedRange, rangeCount)
@@ -570,14 +654,35 @@ func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta
 		index, chunkOffset := index, offset+int64(index)*chunkSize
 		parts := min(batch, count-index)
 		go func() {
-			chunks, err := s.node.sourceRange(ctx, ref, meta, chunkOffset, parts, sourceIdentity)
+			laneCtx := context.WithValue(ctx, rangeLaneKey{}, index/batch)
+			var lane, block []byte
+			if buf != nil {
+				lane = buf.records[index*sha256.Size : (index+parts)*sha256.Size]
+				start := int64(index) * chunkSize
+				stop := min(int64(len(buf.payload)), start+int64(parts)*chunkSize)
+				block = buf.payload[start:stop:stop]
+			}
+			chunks, err := s.node.readRange(laneCtx, ref, meta, chunkOffset, parts, sourceIdentity, lane, block)
 			if errors.Is(err, errRangeUnsupported) {
 				chunks = make([][]byte, parts)
 				for part := range parts {
-					chunks[part], err = s.node.sourceChunk(ctx, ref, meta, chunkOffset+int64(part)*chunkSize, sourceIdentity)
+					chunks[part], err = s.node.sourceChunk(laneCtx, ref, meta, chunkOffset+int64(part)*chunkSize, sourceIdentity)
 					if err != nil {
 						break
 					}
+					if block != nil {
+						start := int64(part) * chunkSize
+						dst := block[start:min(start+chunkSize, int64(len(block)))]
+						if len(chunks[part]) != len(dst) {
+							err = errors.New("invalid fallback chunk size")
+							break
+						}
+						copy(dst, chunks[part])
+						chunks[part] = dst
+					}
+				}
+				if err == nil && lane != nil {
+					hashChunks(chunks, lane)
 				}
 			}
 			results <- fetchedRange{index: index, chunks: chunks, err: err}
@@ -614,7 +719,115 @@ func (s *jobStore) fetchChunks(ctx context.Context, ref sourceRef, meta fileMeta
 	return chunks, nil
 }
 
+// Prepare at most 128 MiB while the source independently hashes the file.
+// No partial metadata is saved, and the prefetched bytes are discarded unless
+// the full source manifest agrees with the initial version snapshot.
+func (s *jobStore) prepareCopy(ctx context.Context, item *job, expectedVersion string) (fileMeta, [][]byte, error) {
+	ref := item.Spec.Source
+	if ref.Node == s.node.cfg.NodeID || item.Meta.Version != "" || expectedVersion != "" || item.Spec.MaxBytesPerSecond != 0 {
+		meta, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
+		return meta, nil, err
+	}
+	stat, err := s.node.sourceStat(ctx, ref, item.SourceIdentity)
+	if err != nil {
+		return fileMeta{}, nil, err
+	}
+	// Older peers return the full manifest even when stat was requested.
+	if stat.SHA256 != "" {
+		return stat, nil, nil
+	}
+	if stat.Size < 64<<20 {
+		meta, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
+		return meta, nil, err
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type manifestResult struct {
+		meta fileMeta
+		err  error
+	}
+	manifest := make(chan manifestResult, 1)
+	go func() {
+		meta, err := s.node.sourceMeta(child, ref, item.SourceIdentity)
+		manifest <- manifestResult{meta, err}
+	}()
+	parallel := s.node.copyParallelism(ref.Node, primaryRead(ctx), stat.Size)
+	batch := min(s.node.rangeChunks(parallel, stat.Size), max(1, int((128<<20)/(int64(parallel)*chunkSize))))
+	count := int(min(int64(parallel*batch), (stat.Size+chunkSize-1)/chunkSize))
+	chunks, err := s.fetchChunks(child, ref, stat, item.SourceIdentity, 0, count, batch)
+	if err != nil {
+		return fileMeta{}, nil, err
+	}
+	result := <-manifest
+	if result.err != nil {
+		return fileMeta{}, nil, result.err
+	}
+	if result.meta.Size != stat.Size || result.meta.Version != stat.Version || !result.meta.Modified.Equal(stat.Modified) {
+		return fileMeta{}, nil, errSourceChanged
+	}
+	return result.meta, chunks, nil
+}
+
+type copyManifestResult struct {
+	meta fileMeta
+	err  error
+}
+
+// startCopyManifest allows a large remote file to be transferred while its
+// independent source digest is calculated. A pending snapshot is durable so a
+// restart cannot silently resume against a different source. Publication still
+// requires the complete source manifest and a fresh destination digest.
+func (s *jobStore) startCopyManifest(ctx context.Context, item *job, expectedVersion string) (fileMeta, <-chan copyManifestResult, [][]byte, error) {
+	ref := item.Spec.Source
+	if ref.Node == s.node.cfg.NodeID || item.Spec.Directory || expectedVersion != "" ||
+		item.Spec.MaxBytesPerSecond != 0 || item.Meta.Version != "" {
+		meta, chunks, err := s.prepareCopy(ctx, item, expectedVersion)
+		return meta, nil, chunks, err
+	}
+	stat, err := s.node.sourceStat(ctx, ref, item.SourceIdentity)
+	if err != nil {
+		return fileMeta{}, nil, nil, err
+	}
+	if item.PendingSource != nil && !sameSourceSnapshot(*item.PendingSource, stat) {
+		return fileMeta{}, nil, nil, errSourceChanged
+	}
+	if stat.SHA256 != "" {
+		return stat, nil, nil, nil // Older peer returned a complete manifest.
+	}
+	if stat.Size < 64<<20 {
+		meta, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
+		return meta, nil, nil, err
+	}
+	result := make(chan copyManifestResult, 1)
+	go func() {
+		meta, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
+		result <- copyManifestResult{meta, err}
+	}()
+	return stat, result, nil, nil
+}
+
+func sameSourceSnapshot(a, b fileMeta) bool {
+	return a.Size == b.Size && a.Version == b.Version && a.Modified.Equal(b.Modified)
+}
+
+// Keep two bounded waves in flight so disk writes can overlap network reads.
+func (n *node) copyWave(parallel int, remaining int64, streaming bool) (batch, count int) {
+	batch = n.rangeChunks(parallel, remaining)
+	if streaming {
+		budget := n.cfg.transferBufferBytes()
+		// Leave room for the next wave and never exceed the configured budget.
+		perLane := min(int64(64<<20), budget/(2*int64(parallel)))
+		if perLane >= chunkSize {
+			batch = min(batch, int(perLane/chunkSize))
+		}
+	}
+	count = int(min(int64(parallel*batch), (remaining+chunkSize-1)/chunkSize))
+	return
+}
+
 func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion string, report func(job, bool) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	ctx = withCopyPacer(ctx, item.Spec.MaxBytesPerSecond)
 	// A retry must calculate its own receiver digest. Never reuse a prior
 	// attempt's value or manufacture one from the source manifest.
@@ -676,7 +889,7 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 	if ref.Node != s.node.cfg.NodeID && (item.SourceIdentity == "" || item.SourceIdentity != s.node.sourceIdentity(ref.Node)) {
 		return errors.New("원본 서버 등록이 바뀌었습니다. 새 복사 작업을 만드세요.")
 	}
-	meta, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
+	meta, manifest, prefetched, err := s.startCopyManifest(ctx, item, expectedVersion)
 	if err != nil {
 		return err
 	}
@@ -686,9 +899,24 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 	if item.Meta.Version != "" && !matchesResumeMeta(item.Meta, meta) {
 		return errSourceChanged
 	}
-	item.Meta = meta
+	if manifest != nil {
+		snapshot := meta
+		item.PendingSource = &snapshot
+	} else {
+		item.Meta, item.PendingSource = meta, nil
+	}
 	if err := report(*item, true); err != nil {
 		return err
+	}
+	acceptManifest := func(result copyManifestResult) error {
+		if result.err != nil {
+			return result.err
+		}
+		if !sameSourceSnapshot(meta, result.meta) || !hexDigest(result.meta.SHA256) {
+			return errSourceChanged
+		}
+		meta, item.Meta, item.PendingSource = result.meta, result.meta, nil
+		return report(*item, true)
 	}
 	jobDir := filepath.Join(s.dir, item.Spec.ID)
 	checkpoint, err := os.OpenFile(filepath.Join(jobDir, "chunks"), os.O_CREATE|os.O_RDWR, 0600)
@@ -729,55 +957,158 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 		}
 	}
 	start := time.Now()
+	var verification *stageDigest
+	if ref.Node != s.node.cfg.NodeID && item.Spec.MaxBytesPerSecond == 0 && meta.Size >= 64<<20 {
+		verification = startStageDigest(ctx, stage, offset)
+		defer verification.stop()
+	}
 	lastProgressSave := start
 	rateStart, rateOffset := start, offset
+	type waveResult struct {
+		chunks [][]byte
+		err    error
+	}
+	var slots [2]waveBuffer
+	slot := 0
+	var next <-chan waveResult
+	var nextOffset int64
+	reservedUntil := offset
 	for offset < meta.Size {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		parallel := s.node.transferParallelism(ref.Node)
+		parallel := s.node.copyParallelism(ref.Node, primaryRead(ctx), meta.Size)
 		remaining := meta.Size - offset
-		batch := s.node.rangeBatchChunks(ref.Node, remaining)
+		streaming := ref.Node != s.node.cfg.NodeID && item.Spec.MaxBytesPerSecond == 0 && meta.Size >= 64<<20 &&
+			s.node.cfg.transferBufferBytes() >= 2*int64(parallel)*chunkSize
+		batch, count := s.node.copyWave(parallel, remaining, streaming)
 		// A rate-limited job intentionally keeps a small durable boundary so a
 		// pause or shutdown can observe progress before a large wire read
 		// finishes. Unrestricted jobs use the size-scaled range above.
 		if item.Spec.MaxBytesPerSecond > 0 {
 			batch = 1
+			// Charge no more than a quarter second of traffic in advance
+			// (or a single checkpoint at very low rates). Otherwise all
+			// lanes can wait for several seconds and commit in one burst.
+			parallel = min(parallel, max(1, int(item.Spec.MaxBytesPerSecond/(4*chunkSize))))
 		}
-		count := int(min(int64(parallel*batch), (remaining+chunkSize-1)/chunkSize))
+		count = int(min(int64(parallel*batch), (remaining+chunkSize-1)/chunkSize))
+		if offset == 0 && len(prefetched) > 0 {
+			count = len(prefetched)
+		}
 		for index := 0; index < count; index++ {
 			if err := waitCopyPayload(ctx, min(chunkSize, remaining-int64(index)*chunkSize)); err != nil {
 				return err
 			}
 		}
-		chunks, err := s.fetchChunks(ctx, ref, meta, item.SourceIdentity, offset, count, batch)
-		if err != nil {
-			return err
+		var chunks [][]byte
+		var buffer *waveBuffer
+		if streaming {
+			buffer = &slots[slot]
 		}
-		if err := persistChunks(stage, checkpoint, chunks, offset); err != nil {
+		if next != nil {
+			if nextOffset != offset {
+				return errors.New("invalid prefetched range offset")
+			}
+			select {
+			case result := <-next:
+				chunks, err = result.chunks, result.err
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+			next = nil
+			if err != nil {
+				return err
+			}
+		} else if offset == 0 && len(prefetched) > 0 {
+			chunks, prefetched = prefetched, nil
+		} else {
+			chunks, err = s.fetchWave(ctx, ref, meta, item.SourceIdentity, offset, count, batch, buffer)
+			if err != nil {
+				return err
+			}
+		}
+		var records []byte
+		if streaming {
+			records = buffer.records
+			slot = 1 - slot
+			if offset >= reservedUntil {
+				reservedUntil = offset + min(remaining, int64(128<<20))
+				if err := reserveStageWindow(stage, offset, reservedUntil-offset); err != nil {
+					return err
+				}
+			}
+			end := offset
+			for _, data := range chunks {
+				end += int64(len(data))
+			}
+			if end < meta.Size {
+				nextBatch, nextCount := s.node.copyWave(parallel, meta.Size-end, true)
+				ch := make(chan waveResult, 1)
+				next, nextOffset = ch, end
+				// Pass a snapshot of metadata; the manifest may arrive concurrently.
+				snapshot, sourceIdentity := meta, item.SourceIdentity
+				spare := &slots[slot]
+				go func() {
+					data, err := s.fetchWave(ctx, ref, snapshot, sourceIdentity, end, nextCount, nextBatch, spare)
+					ch <- waveResult{data, err}
+				}()
+			}
+		}
+		if err := persistVerifiedChunks(stage, checkpoint, chunks, offset, records); err != nil {
 			return err
 		}
 		for _, data := range chunks {
 			offset += int64(len(data))
-			now := time.Now()
-			item.Done = offset
-			if now.Sub(rateStart) >= time.Second {
-				item.Rate = float64(offset-rateOffset) / now.Sub(rateStart).Seconds()
-				rateStart, rateOffset = now, offset
-			}
-			persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
-			if err := report(*item, persist); err != nil {
+		}
+		if verification != nil {
+			if err := verification.advance(ctx, offset); err != nil {
 				return err
 			}
-			if persist {
-				lastProgressSave = time.Now()
+		}
+		now := time.Now()
+		item.Done = offset
+		if now.Sub(rateStart) >= time.Second {
+			item.Rate = float64(offset-rateOffset) / now.Sub(rateStart).Seconds()
+			rateStart, rateOffset = now, offset
+		}
+		persist := now.Sub(lastProgressSave) >= copyProgressSaveInterval
+		if err := report(*item, persist); err != nil {
+			return err
+		}
+		if persist {
+			lastProgressSave = time.Now()
+		}
+		if manifest != nil {
+			select {
+			case result := <-manifest:
+				manifest = nil
+				if err := acceptManifest(result); err != nil {
+					return err
+				}
+			default:
 			}
+		}
+	}
+	if manifest != nil {
+		select {
+		case result := <-manifest:
+			if err := acceptManifest(result); err != nil {
+				return err
+			}
+		case <-ctx.Done():
+			return ctx.Err()
 		}
 	}
 	if err := stage.Sync(); err != nil {
 		return err
 	}
-	receivedDigest, err := fileHash(ctx, stage, meta.Size)
+	var receivedDigest string
+	if verification != nil {
+		receivedDigest, err = verification.finish()
+	} else {
+		receivedDigest, err = fileHash(ctx, stage, meta.Size)
+	}
 	if err != nil {
 		return err
 	}
@@ -787,12 +1118,8 @@ func (s *jobStore) copyFile(ctx context.Context, item *job, expectedVersion stri
 	if receivedDigest != meta.SHA256 {
 		return errors.New("complete destination SHA-256 mismatch")
 	}
-	fresh, err := s.node.sourceMeta(ctx, ref, item.SourceIdentity)
-	if err != nil {
+	if err := s.node.verifySourceVersion(ctx, ref, meta, item.SourceIdentity); err != nil {
 		return err
-	}
-	if fresh != meta {
-		return errSourceChanged
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -867,8 +1194,13 @@ func (n *node) jobRoutes(admin, peer func(string, http.HandlerFunc)) {
 			spec.Name = path.Base(spec.Source.Path)
 		}
 		var item job
+		lan := r.Header.Values("X-NTM-Read-Path")
+		if len(lan) > 0 && (len(lan) != 1 || lan[0] != "primary" || spec.Target != n.cfg.NodeID || targetPin == "" || input.RequestKey == "") {
+			fail(w, 400, "복사를 받을 서버에서 기본 연결을 선택하세요.")
+			return
+		}
 		if spec.Target == n.cfg.NodeID {
-			item, err = n.jobs.submit(spec)
+			item, err = n.jobs.submitCopy(spec, len(lan) == 1)
 		} else {
 			if targetPin != "" {
 				err = n.peerJSONPinned(r.Context(), spec.Target, "POST", "/peer/jobs", spec, &item, targetPin)

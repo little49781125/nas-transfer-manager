@@ -487,9 +487,9 @@ function size(bytes) {
 }
 
 // Transfer rates are calculated internally in bytes/second. Show the same
-// megabyte unit users see for file sizes without changing the persisted rate.
+// decimal MB/s as the copy limit. Existing jobs retain their byte rate.
 function byteRate(bytesPerSecond) {
-  const value = Math.max(0, Number(bytesPerSecond) || 0) / 1048576;
+  const value = Math.max(0, Number(bytesPerSecond) || 0) / 1000000;
   if (value < 0.01) return "<0.01 MB/s";
   const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
   return value.toFixed(digits).replace(/\.0+$/, "") + " MB/s";
@@ -939,7 +939,7 @@ async function loadShares(panel, historyLocation = null) {
 // after all bytes arrive; only the server's complete state proves completion.
 function transferEstimate(job) {
   if (!["running", "receiving"].includes(job.state)) return "";
-  const total = job.source_meta?.size, done = job.bytes;
+  const total = job.pending_source?.size ?? job.source_meta?.size, done = job.bytes;
   if (!Number.isSafeInteger(total) || !Number.isSafeInteger(done) || total < 0 || done < 0 || done > total) return "";
   if (done === total) {
     return total > 0 || job.tree || /^[a-f0-9]{64}$/.test(job.source_meta?.sha256 || "") ? "파일 확인 중" : "";
@@ -955,7 +955,7 @@ function transferEstimate(job) {
 }
 
 function transferRateText(job) {
-  const rate = job.bytes_per_second, total = job.source_meta?.size, done = job.bytes;
+  const rate = job.bytes_per_second, total = job.pending_source?.size ?? job.source_meta?.size, done = job.bytes;
   if (!["running", "receiving"].includes(job.state) || !Number.isFinite(rate) || rate <= 0 ||
       !Number.isSafeInteger(total) || !Number.isSafeInteger(done) || done < 0 || done >= total) return "";
   return " · 현재 " + byteRate(rate);
@@ -1015,11 +1015,11 @@ function renderJobs() {
       heading.append(button);
     }
     const progress = document.createElement("progress");
-    progress.max = Math.max(1, job.source_meta.size);
+    progress.max = Math.max(1, job.pending_source?.size ?? job.source_meta.size);
     progress.value = job.state === "complete" ? progress.max : job.bytes;
     progress.setAttribute("aria-label", "복사 진행률");
     const rate = transferRateText(job);
-    row.append(heading, element("p", size(job.bytes) + " / " + size(job.source_meta.size) + rate, "job-detail"), progress);
+    row.append(heading, element("p", size(job.bytes) + " / " + size(job.pending_source?.size ?? job.source_meta.size) + rate, "job-detail"), progress);
     const estimate = transferEstimate(job);
     if (estimate) row.append(element("p", estimate, "job-detail transfer-estimate"));
     if (job.spec.max_bytes_per_second > 0) row.append(element("p", "설정 속도 · " + byteRate(job.spec.max_bytes_per_second), "job-detail copy-rate-detail"));

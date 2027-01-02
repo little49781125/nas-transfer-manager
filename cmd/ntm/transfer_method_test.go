@@ -44,8 +44,8 @@ func TestTransferMethodComparison(t *testing.T) {
 		if err != nil || got != size {
 			t.Fatalf("%s read %d bytes, want %d: %v", name, got, size, err)
 		}
-		rate := float64(got) / time.Since(started).Seconds() / (1 << 20)
-		t.Logf("%s: %.2f MiB/s", name, rate)
+		rate := float64(got) / time.Since(started).Seconds() / 1e6
+		t.Logf("%s: %.2f MB/s", name, rate)
 	}
 	measure("individual-1MiB", func() (int64, error) {
 		var total int64
@@ -58,7 +58,7 @@ func TestTransferMethodComparison(t *testing.T) {
 		}
 		return total, nil
 	})
-	measure("range-4MiB", func() (int64, error) {
+	measure("range-batch", func() (int64, error) {
 		var total int64
 		for offset := int64(0); offset < meta.Size; {
 			count := int((meta.Size - offset + chunkSize - 1) / chunkSize)
@@ -130,6 +130,6 @@ func TestSinglePathRangeConcurrencyComparison(t *testing.T) {
 		if total != meta.Size {
 			t.Fatalf("parallel %d read %d bytes, want %d", parallel, total, meta.Size)
 		}
-		t.Logf("parallel=%d: %.2f MiB/s", parallel, float64(total)/time.Since(start).Seconds()/(1<<20))
+		t.Logf("parallel=%d: %.2f MB/s", parallel, float64(total)/time.Since(start).Seconds()/1e6)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -276,7 +277,34 @@ func serveWithContextShares(stop context.Context, settings string, trialCopy boo
 		shutdownDone <- n.shutdownHTTP(server, 5*time.Second)
 	}()
 	log.Printf("NAS Transfer Manager %s at %s", cfg.NodeID, cfg.Origin)
-	err = server.ListenAndServeTLS("", "")
+	if len(n.lanSources) == 0 {
+		err = server.ListenAndServeTLS("", "")
+	} else {
+		_, addresses, bindErr := lanSourcesFromEnv(cfg)
+		var listeners []net.Listener
+		if bindErr == nil {
+			for _, address := range addresses {
+				listener, e := net.Listen("tcp4", address)
+				if e != nil {
+					bindErr = e
+					break
+				}
+				listeners = append(listeners, listener)
+			}
+		}
+		if bindErr != nil {
+			for _, listener := range listeners {
+				listener.Close()
+			}
+			err = bindErr
+		} else {
+			results := make(chan error, len(listeners))
+			for _, listener := range listeners {
+				go func(l net.Listener) { results <- server.ServeTLS(l, "", "") }(listener)
+			}
+			err = <-results
+		}
+	}
 	release()
 	shutdownErr := <-shutdownDone
 	if !errors.Is(err, http.ErrServerClosed) {

@@ -225,7 +225,7 @@ try {
           return response;
         };
       })()`);
-      await evaluate("document.querySelector('#copy-rate').value='1048576';document.querySelector('#copy-rate').dispatchEvent(new Event('change'));[...document.querySelectorAll('#source .row')].find(row=>row.title==='rate-file.bin').click();document.querySelector('#copy').click()");
+      await evaluate("document.querySelector('#copy-rate').value='1000000';document.querySelector('#copy-rate').dispatchEvent(new Event('change'));[...document.querySelectorAll('#source .row')].find(row=>row.title==='rate-file.bin').click();document.querySelector('#copy').click()");
       if (options.requestRecovery) {
         await until(()=>evaluate("!copyPending && copyRecovery && !document.querySelector('#copy-recovery').hidden"));
         if (!await evaluate("syntheticCopyCalls.length===1 && document.querySelector('#copy').disabled && !document.querySelector('#copy-retry').disabled")) throw new Error('Unconfirmed registration was retried automatically or allowed a new copy.');
@@ -260,7 +260,7 @@ try {
       }
     } else {
       item=(await jobs()).find(job=>job.spec.name==='rate-file.bin');
-      if(item?.state!=='paused' || item.spec.max_bytes_per_second!==1048576) throw new Error('Saved copy rate was not restored.');
+      if(item?.state!=='paused' || item.spec.max_bytes_per_second!==1000000) throw new Error('Saved copy rate was not restored.');
       if (options.requestRecovery) {
         const saved=options.replayRequest;
         const again=await awaited("api('/api/jobs',"+JSON.stringify(saved.body)+",undefined,{'X-NTM-Target-Identity':"+JSON.stringify(saved.identity)+"})");
@@ -291,7 +291,7 @@ try {
       const count=(await jobs()).length;
       await evaluate("document.querySelector('#select-visible').click();document.querySelector('#copy').click()");
       await until(()=>evaluate("!document.querySelector('#copy-confirmation').hidden"));
-      await evaluate("document.querySelector('#copy-rate').value='5242880';document.querySelector('#copy-rate').dispatchEvent(new Event('change'))");
+      await evaluate("document.querySelector('#copy-rate').value='5000000';document.querySelector('#copy-rate').dispatchEvent(new Event('change'))");
       if(!await evaluate("document.querySelector('#copy-confirmation').hidden") || (await jobs()).length!==count) throw new Error('Changing rate did not invalidate the old batch confirmation.');
       await request('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:false});
       if(!await evaluate("document.documentElement.scrollWidth<=innerWidth")) throw new Error('Copy rate UI overflowed on mobile.');
@@ -876,7 +876,7 @@ try {
     await evaluate("document.querySelector('#clear-selection').click()");
     if (!(await evaluate("document.querySelector('#download').disabled"))) throw new Error("Download was enabled without a selected file.");
     if (!(await evaluate("size(0)==='0 B' && size(1024)==='1.0 KB' && size(1024**2)==='1.0 MB' && size(1024**3)==='1.0 GB' && size(1024**4)==='1.0 TB' && size(1024**5)==='1.0 PB'"))) throw new Error("File-size units were incorrect.");
-    if (!(await evaluate("(()=>{const job={state:'running',bytes:10,source_meta:{size:100},bytes_per_second:12.34567};return transferRateText(job)===' · 현재 <0.01 MB/s' && transferRateText({...job,bytes_per_second:0.2})===' · 현재 <0.01 MB/s' && transferRateText({...job,state:'paused'})==='' && transferRateText({...job,state:'complete'})==='' && transferRateText({...job,bytes:100})==='' && transferRateText({...job,bytes_per_second:0})==='';})()"))) throw new Error("Transfer speed displayed a misleading or overly precise value.");
+    if (!(await evaluate("(()=>{const job={state:'running',bytes:10,source_meta:{size:100},bytes_per_second:12.34567};return byteRate(125000000)==='125 MB/s' && byteRate(250000000)==='250 MB/s' && transferRateText({...job,source_meta:{size:0},pending_source:{size:100},bytes_per_second:25000000})===' · 현재 25 MB/s' && transferRateText(job)===' · 현재 <0.01 MB/s' && transferRateText({...job,bytes_per_second:0.2})===' · 현재 <0.01 MB/s' && transferRateText({...job,state:'paused'})==='' && transferRateText({...job,state:'complete'})==='' && transferRateText({...job,bytes:100})==='' && transferRateText({...job,bytes_per_second:0})==='';})()"))) throw new Error("Transfer speed displayed a misleading or overly precise value.");
     await request("Emulation.setDeviceMetricsOverride",{width:320,height:640,deviceScaleFactor:1,mobile:true});
     await evaluate("document.querySelector('#mobile-source').click()");
     if (!(await evaluate("(()=>{const row=[...document.querySelectorAll('#source .row')].find(item=>item.title.startsWith('long-name-'));const label=row?.querySelector('span');return !!label && label.textContent.includes(row.title) && label.scrollHeight===label.clientHeight && label.clientHeight>parseFloat(getComputedStyle(label).fontSize)*1.5 && document.documentElement.scrollWidth<=320})()"))) throw new Error("Long file name was clipped or overflowed on mobile.");
