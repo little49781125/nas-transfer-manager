@@ -114,7 +114,14 @@ func (c discoveryConfig) validateMetadata(node config) error {
 func validDSMSharePath(value string) bool {
 	name := path.Base(value)
 	return path.Clean(value) == value && dsmVolumePath.MatchString(path.Dir(value)) && validName(name) &&
-		!strings.HasPrefix(name, "@") && !strings.HasPrefix(name, "#") && name != "home" && name != "homes"
+		!reservedDSMShare(name)
+}
+
+// A DSM share list is an input, not an authorization boundary. Exclude
+// reserved names before mapping them even if the server reports unusual case.
+func reservedDSMShare(name string) bool {
+	return strings.HasPrefix(name, "@") || strings.HasPrefix(name, "#") ||
+		strings.EqualFold(name, "home") || strings.EqualFold(name, "homes")
 }
 
 // Mapping metadata grants no mount or permission. Exact scoped mappings take
@@ -294,7 +301,7 @@ func (s *discoveryScanner) mapShare(share dsmShare) discoveredShare {
 	if !share.IsDir || len(share.Additional.RealPath) > 4096 || share.Path != "/"+share.Name || path.Clean(share.Additional.RealPath) != share.Additional.RealPath || !dsmVolumePath.MatchString(path.Dir(share.Additional.RealPath)) || path.Base(share.Additional.RealPath) != share.Name {
 		return discoveredShare{Name: share.Name, State: "excluded"}
 	}
-	if strings.HasPrefix(share.Name, "@") || strings.HasPrefix(share.Name, "#") || share.Name == "homes" || share.Name == "home" {
+	if reservedDSMShare(share.Name) {
 		row.State = "excluded"
 		return row
 	}
